@@ -54,6 +54,8 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     private ReentrantLock mBufferListenerLock = new ReentrantLock();
     private ReentrantLock mLock = new ReentrantLock();
     protected Broadcaster<INativeBuffer> mNativeBufferBroadcaster = new Broadcaster();
+    private final TunerNoiseFloorEstimator mNoiseFloorEstimator = new TunerNoiseFloorEstimator(this::getFrequency,
+        this::getSampleRate, this::getUsableBandwidth);
     protected FrequencyController mFrequencyController;
     private int mMiddleUnusableHalfBandwidth;
     private int mMeasuredFrequencyError;
@@ -101,6 +103,14 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     public void setSampleDropMonitorTunerName(String tunerName)
     {
         mSampleDropMonitorTunerName = tunerName;
+    }
+
+    /**
+     * Sample drop monitor for this tuner, or null when not supported.  Visible for testing.
+     */
+    SampleDropMonitor getSampleDropMonitor()
+    {
+        return mSampleDropMonitor;
     }
 
     /**
@@ -666,6 +676,13 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
 
         try
         {
+            //Tuners stop the sample stream when the last listener is removed and start it again for the first
+            //listener, so the time the stream was stopped isn't dropped samples.
+            if(mSampleDropMonitor != null && !mNativeBufferBroadcaster.hasListeners())
+            {
+                mSampleDropMonitor.reset();
+            }
+
             mNativeBufferBroadcaster.addListener(listener);
         }
         finally
@@ -726,6 +743,15 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
 
         //Note: unprotected access to the broadcaster ... the broadcaster uses thread-save internal list
         mNativeBufferBroadcaster.broadcast(complexSamples);
+        mNoiseFloorEstimator.receive(complexSamples);
+    }
+
+    /**
+     * Noise floor estimator for this tuner, which measures on demand from the buffers that this controller delivers.
+     */
+    public TunerNoiseFloorEstimator getNoiseFloorEstimator()
+    {
+        return mNoiseFloorEstimator;
     }
 
     /**

@@ -35,6 +35,7 @@ import io.github.dsheirer.alias.id.AliasID;
 import io.github.dsheirer.alias.id.AliasIDType;
 import io.github.dsheirer.alias.id.INXDNTypeD;
 import io.github.dsheirer.alias.id.INXDNTypeDRange;
+import io.github.dsheirer.alias.id.ITetraNetworkAlias;
 import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
 import io.github.dsheirer.alias.id.dcs.Dcs;
 import io.github.dsheirer.alias.id.esn.Esn;
@@ -43,8 +44,10 @@ import io.github.dsheirer.alias.id.radio.NXDNTypeDRadio;
 import io.github.dsheirer.alias.id.radio.NXDNTypeDRadioRange;
 import io.github.dsheirer.alias.id.radio.P25FullyQualifiedRadio;
 import io.github.dsheirer.alias.id.radio.Radio;
+import io.github.dsheirer.alias.id.radio.RadioFormat;
 import io.github.dsheirer.alias.id.radio.RadioFormatter;
 import io.github.dsheirer.alias.id.radio.RadioRange;
+import io.github.dsheirer.alias.id.radio.TetraRadio;
 import io.github.dsheirer.alias.id.status.UnitStatusID;
 import io.github.dsheirer.alias.id.status.UserStatusID;
 import io.github.dsheirer.alias.id.talkgroup.NXDNTypeDTalkgroup;
@@ -54,6 +57,7 @@ import io.github.dsheirer.alias.id.talkgroup.StreamAsTalkgroup;
 import io.github.dsheirer.alias.id.talkgroup.Talkgroup;
 import io.github.dsheirer.alias.id.talkgroup.TalkgroupFormatter;
 import io.github.dsheirer.alias.id.talkgroup.TalkgroupRange;
+import io.github.dsheirer.alias.id.talkgroup.TetraTalkgroup;
 import io.github.dsheirer.alias.id.tone.TonesID;
 import io.github.dsheirer.audio.broadcast.ConfiguredBroadcast;
 import io.github.dsheirer.eventbus.MyEventBus;
@@ -72,6 +76,7 @@ import io.github.dsheirer.settings.SettingsType;
 import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.settings.identifier.IntegerFormat;
 import io.github.dsheirer.protocol.Protocol;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -144,6 +149,8 @@ public class AliasItemEditor extends Editor<Alias>
     private ToggleSwitch mMonitorAudioToggleSwitch;
     private ComboBox<Integer> mMonitorPriorityComboBox;
     private ToggleSwitch mRecordAudioToggleSwitch;
+    private ToggleSwitch mDoNotFollowToggleSwitch;
+    private boolean mLoadingItem;
     private ColorPicker mColorPicker;
     private ComboBox<Icon> mIconNodeComboBox;
     private SuggestionProvider<String> mGroupSuggestionProvider;
@@ -233,6 +240,7 @@ public class AliasItemEditor extends Editor<Alias>
     @Override
     public void setItem(Alias alias)
     {
+        mLoadingItem = true;
         super.setItem(alias);
 
         refreshAutoCompleteBindings();
@@ -240,9 +248,8 @@ public class AliasItemEditor extends Editor<Alias>
         boolean disable = (alias == null);
         getGroupField().setDisable(disable);
         getNameField().setDisable(disable);
-        getRecordAudioToggleSwitch().setDisable(disable);
+        getDoNotFollowToggleSwitch().setDisable(disable);
         getColorPicker().setDisable(disable);
-        getMonitorAudioToggleSwitch().setDisable(disable);
         getIconNodeComboBox().setDisable(disable);
 
         getIdentifiersList().setDisable(disable);
@@ -260,6 +267,7 @@ public class AliasItemEditor extends Editor<Alias>
             getGroupField().setText(alias.getGroup());
             getNameField().setText(alias.getName());
             getRecordAudioToggleSwitch().setSelected(alias.isRecordable());
+            getDoNotFollowToggleSwitch().setSelected(alias.isDoNotFollow());
 
             Icon icon = null;
             String iconName = alias.getIconName();
@@ -326,11 +334,14 @@ public class AliasItemEditor extends Editor<Alias>
             getGroupField().setText(null);
             getNameField().setText(null);
             getRecordAudioToggleSwitch().setSelected(false);
+            getDoNotFollowToggleSwitch().setSelected(false);
             getColorPicker().setValue(Color.BLACK);
             getMonitorPriorityComboBox().getSelectionModel().select(null);
             getMonitorAudioToggleSwitch().setSelected(false);
         }
 
+        updateDoNotFollowControls();
+        mLoadingItem = false;
         modifiedProperty().set(false);
     }
 
@@ -344,6 +355,7 @@ public class AliasItemEditor extends Editor<Alias>
             if(alias != null)
             {
                 alias.setRecordable(getRecordAudioToggleSwitch().isSelected());
+                alias.setDoNotFollow(getDoNotFollowToggleSwitch().isSelected());
                 alias.setColor(ColorUtil.toInteger(getColorPicker().getValue()));
 
                 Icon icon = getIconNodeComboBox().getSelectionModel().getSelectedItem();
@@ -754,6 +766,16 @@ public class AliasItemEditor extends Editor<Alias>
             dmrMenu.getItems().add(new AddRadioIdRangeItem(Protocol.DMR));
             dmrMenu.getItems().add(new AddTonesItem("AMBE Audio Tones"));
 
+            Menu edacsMenu = new ProtocolMenu(Protocol.EDACS);
+            edacsMenu.getItems().add(new AddTalkgroupItem(Protocol.EDACS));
+            edacsMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.EDACS));
+            edacsMenu.getItems().add(new AddRadioIdItem(Protocol.EDACS));
+            edacsMenu.getItems().add(new AddRadioIdRangeItem(Protocol.EDACS));
+
+            Menu flexMenu = new ProtocolMenu(Protocol.FLEX);
+            flexMenu.getItems().add(new AddRadioIdItem(Protocol.FLEX));
+            flexMenu.getItems().add(new AddRadioIdRangeItem(Protocol.FLEX));
+
             Menu fleetsyncMenu = new ProtocolMenu(Protocol.FLEETSYNC);
             fleetsyncMenu.getItems().add(new AddTalkgroupItem(Protocol.FLEETSYNC));
             fleetsyncMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.FLEETSYNC));
@@ -763,12 +785,18 @@ public class AliasItemEditor extends Editor<Alias>
             ltrMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.LTR));
 
             Menu mdcMenu = new ProtocolMenu(Protocol.MDC1200);
-            mdcMenu.getItems().add(new AddTalkgroupItem(Protocol.MDC1200));
-            mdcMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.MDC1200));
+            mdcMenu.getItems().add(new AddRadioIdItem(Protocol.MDC1200));
+            mdcMenu.getItems().add(new AddRadioIdRangeItem(Protocol.MDC1200));
 
             Menu mptMenu = new ProtocolMenu(Protocol.MPT1327);
             mptMenu.getItems().add(new AddTalkgroupItem(Protocol.MPT1327));
             mptMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.MPT1327));
+
+            Menu motoMenu = new ProtocolMenu(Protocol.MOTOROLA_TYPE_II);
+            motoMenu.getItems().add(new AddTalkgroupItem(Protocol.MOTOROLA_TYPE_II));
+            motoMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.MOTOROLA_TYPE_II));
+            motoMenu.getItems().add(new AddRadioIdItem(Protocol.MOTOROLA_TYPE_II));
+            motoMenu.getItems().add(new AddRadioIdRangeItem(Protocol.MOTOROLA_TYPE_II));
 
             Menu nbfmMenu = new ProtocolMenu(Protocol.NBFM);
             nbfmMenu.getItems().add(new AddTalkgroupItem(Protocol.NBFM));
@@ -794,14 +822,27 @@ public class AliasItemEditor extends Editor<Alias>
             passportMenu.getItems().add(new AddRadioIdItem(Protocol.PASSPORT));
             passportMenu.getItems().add(new AddRadioIdRangeItem(Protocol.PASSPORT));
 
+            Menu pocsagMenu = new ProtocolMenu(Protocol.POCSAG);
+            pocsagMenu.getItems().add(new AddRadioIdItem(Protocol.POCSAG));
+            pocsagMenu.getItems().add(new AddRadioIdRangeItem(Protocol.POCSAG));
+
             Menu taitMenu = new ProtocolMenu(Protocol.TAIT1200);
             taitMenu.setDisable(true);  //tbd
+
+            Menu tetraMenu = new ProtocolMenu(Protocol.TETRA);
+            tetraMenu.getItems().add(new AddTalkgroupItem(Protocol.TETRA));
+            tetraMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.TETRA));
+            tetraMenu.getItems().add(new AddTetraIdentifierItem("TETRA Talkgroup (MCC/MNC)", TetraTalkgroup::new));
+            tetraMenu.getItems().add(new AddRadioIdItem(Protocol.TETRA));
+            tetraMenu.getItems().add(new AddRadioIdRangeItem(Protocol.TETRA));
+            tetraMenu.getItems().add(new AddTetraIdentifierItem("TETRA Radio ID (MCC/MNC)", TetraRadio::new));
 
             Menu lojackMenu = new ProtocolMenu(Protocol.LOJACK);
             lojackMenu.getItems().add(new AddLojackItem());
 
-            mAddIdentifierButton.getItems().addAll(amMenu, p25Menu, dmrMenu, fleetsyncMenu, ltrMenu, mdcMenu, mptMenu,
-                nbfmMenu, nxdnMenu, passportMenu, taitMenu, new SeparatorMenuItem(), lojackMenu);
+            mAddIdentifierButton.getItems().addAll(amMenu, p25Menu, dmrMenu, edacsMenu, fleetsyncMenu, flexMenu, ltrMenu,
+                mdcMenu, mptMenu, motoMenu, nbfmMenu, nxdnMenu, passportMenu, pocsagMenu, taitMenu, tetraMenu,
+                new SeparatorMenuItem(), lojackMenu);
         }
 
         return mAddIdentifierButton;
@@ -890,9 +931,7 @@ public class AliasItemEditor extends Editor<Alias>
         Platform.runLater(() -> {
             getAvailableStreamsView().getItems().clear();
             getSelectedStreamsView().getItems().clear();
-            getAvailableStreamsView().setDisable(getItem() == null);
-            getSelectedStreamsView().setDisable(getItem() == null);
-            getStreamAsTalkgroupField().setDisable(getItem() == null);
+            updateDoNotFollowControls();
 
             if(getItem() != null)
             {
@@ -969,7 +1008,8 @@ public class AliasItemEditor extends Editor<Alias>
         {
             mAddStreamButton = new Button();
             mAddStreamButton.disableProperty().bind(Bindings.isEmpty(getAvailableStreamsView().getItems())
-                    .or(Bindings.isNull(getAvailableStreamsView().getSelectionModel().selectedItemProperty())));
+                    .or(Bindings.isNull(getAvailableStreamsView().getSelectionModel().selectedItemProperty()))
+                    .or(getAvailableStreamsView().disableProperty()));
             mAddStreamButton.setMaxWidth(Double.MAX_VALUE);
             mAddStreamButton.setGraphic(new IconNode(FontAwesome.ANGLE_RIGHT));
             mAddStreamButton.setAccessibleText("Add selected stream");
@@ -997,7 +1037,8 @@ public class AliasItemEditor extends Editor<Alias>
         {
             mRemoveStreamButton = new Button();
             mRemoveStreamButton.disableProperty().bind(Bindings.isEmpty(getSelectedStreamsView().getItems())
-                    .or(Bindings.isNull(getSelectedStreamsView().getSelectionModel().selectedItemProperty())));
+                    .or(Bindings.isNull(getSelectedStreamsView().getSelectionModel().selectedItemProperty()))
+                    .or(getSelectedStreamsView().disableProperty()));
             mRemoveStreamButton.setMaxWidth(Double.MAX_VALUE);
             mRemoveStreamButton.setGraphic(new IconNode(FontAwesome.ANGLE_LEFT));
             mRemoveStreamButton.setAccessibleText("Remove selected stream");
@@ -1118,6 +1159,14 @@ public class AliasItemEditor extends Editor<Alias>
             mTextFieldPane.getChildren().add(iconLabel);
             GridPane.setConstraints(getIconNodeComboBox(), 5, row, 3, 1);
             mTextFieldPane.getChildren().add(getIconNodeComboBox());
+
+            Label doNotFollowLabel = new Label("Do Not Follow");
+            doNotFollowLabel.setLabelFor(getDoNotFollowToggleSwitch());
+            GridPane.setHalignment(doNotFollowLabel, HPos.RIGHT);
+            GridPane.setConstraints(doNotFollowLabel, 2, ++row);
+            mTextFieldPane.getChildren().add(doNotFollowLabel);
+            GridPane.setConstraints(getDoNotFollowToggleSwitch(), 3, row);
+            mTextFieldPane.getChildren().add(getDoNotFollowToggleSwitch());
         }
 
         return mTextFieldPane;
@@ -1148,7 +1197,8 @@ public class AliasItemEditor extends Editor<Alias>
                 mMonitorPriorityComboBox.getItems().add(x);
             }
 
-            mMonitorPriorityComboBox.disableProperty().bind(getMonitorAudioToggleSwitch().selectedProperty().not());
+            mMonitorPriorityComboBox.disableProperty().bind(getMonitorAudioToggleSwitch().selectedProperty().not()
+                .or(getMonitorAudioToggleSwitch().disableProperty()));
             mMonitorPriorityComboBox.getSelectionModel().selectedItemProperty()
                 .addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
         }
@@ -1167,6 +1217,98 @@ public class AliasItemEditor extends Editor<Alias>
         }
 
         return mRecordAudioToggleSwitch;
+    }
+
+    private ToggleSwitch getDoNotFollowToggleSwitch()
+    {
+        if(mDoNotFollowToggleSwitch == null)
+        {
+            mDoNotFollowToggleSwitch = new AccessibleToggleSwitch();
+            mDoNotFollowToggleSwitch.setDisable(true);
+            mDoNotFollowToggleSwitch.setTooltip(new Tooltip("Trunked systems don't allocate a traffic channel for " +
+                "calls to this alias.  Use with a talkgroup range to skip calls to all talkgroups that don't have " +
+                "their own alias."));
+            mDoNotFollowToggleSwitch.selectedProperty().addListener((observable, oldValue, selected) -> {
+                if(selected && !mLoadingItem && hasListenRecordOrStream())
+                {
+                    boolean modified = modifiedProperty().get();
+
+                    if(confirmDoNotFollow())
+                    {
+                        clearListenRecordAndStream();
+                    }
+                    else
+                    {
+                        mDoNotFollowToggleSwitch.setSelected(false);
+                        modifiedProperty().set(modified);
+                        return;
+                    }
+                }
+
+                modifiedProperty().set(true);
+                updateDoNotFollowControls();
+            });
+        }
+
+        return mDoNotFollowToggleSwitch;
+    }
+
+    /**
+     * Indicates if the listen, record or streaming controls are turned on for the alias under edit.
+     */
+    private boolean hasListenRecordOrStream()
+    {
+        return getMonitorAudioToggleSwitch().isSelected() || getRecordAudioToggleSwitch().isSelected() ||
+            !getSelectedStreamsView().getItems().isEmpty();
+    }
+
+    /**
+     * Asks the user to confirm turning off listen, record and streaming for an alias that is set to Do Not Follow.
+     * @return true if the user confirms.
+     */
+    private boolean confirmDoNotFollow()
+    {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION,
+            "Trunked systems won't allocate a traffic channel for calls to this alias, so listening, recording and " +
+                "streaming will be turned off for this alias.", ButtonType.NO, ButtonType.YES);
+        alert.setTitle("Do Not Follow");
+        alert.setHeaderText("Turn off listening, recording and streaming?");
+        alert.initOwner(((Node)getDoNotFollowToggleSwitch()).getScene().getWindow());
+
+        Optional<ButtonType> result = alert.showAndWait();
+        return result.isPresent() && result.get() == ButtonType.YES;
+    }
+
+    /**
+     * Turns off listening and recording and removes all streams from the alias under edit.
+     */
+    private void clearListenRecordAndStream()
+    {
+        getMonitorAudioToggleSwitch().setSelected(false);
+        getMonitorPriorityComboBox().getSelectionModel().select(null);
+        getRecordAudioToggleSwitch().setSelected(false);
+
+        for(BroadcastChannel broadcastChannel: new ArrayList<>(getSelectedStreamsView().getItems()))
+        {
+            getSelectedStreamsView().getItems().remove(broadcastChannel);
+            getAvailableStreamsView().getItems().add(broadcastChannel.getChannelName());
+        }
+
+        mStreamAsIntegerTextFormatter.setValue(null);
+    }
+
+    /**
+     * Disables the listen, record and streaming controls when there is no alias under edit, or the alias is set to
+     * Do Not Follow, since a traffic channel is never allocated for its calls.
+     */
+    private void updateDoNotFollowControls()
+    {
+        boolean disable = getItem() == null || getDoNotFollowToggleSwitch().isSelected();
+        getMonitorAudioToggleSwitch().setDisable(disable);
+        getRecordAudioToggleSwitch().setDisable(disable);
+        getAvailableStreamsView().setDisable(disable);
+        getSelectedStreamsView().setDisable(disable);
+        getStreamAsTalkgroupField().setDisable(disable);
     }
 
     private ColorPicker getColorPicker()
@@ -1415,7 +1557,7 @@ public class AliasItemEditor extends Editor<Alias>
 
         public AddRadioIdItem(Protocol protocol)
         {
-            super("Radio ID");
+            super(RadioFormat.getIdentifierLabel(protocol));
             mProtocol = protocol;
             setOnAction(event -> {
                 Radio radioId = new Radio();
@@ -1467,6 +1609,24 @@ public class AliasItemEditor extends Editor<Alias>
     }
 
     /**
+     * Menu Item for adding a new TETRA network qualified talkgroup or radio alias identifier
+     */
+    public class AddTetraIdentifierItem extends MenuItem
+    {
+        public AddTetraIdentifierItem(String label, Supplier<AliasID> supplier)
+        {
+            super(label);
+            setOnAction(event -> {
+                AliasID aliasID = supplier.get();
+                getIdentifiersList().getItems().add(aliasID);
+                getIdentifiersList().getSelectionModel().select(aliasID);
+                getIdentifiersList().scrollTo(aliasID);
+                modifiedProperty().set(true);
+            });
+        }
+    }
+
+    /**
      * Menu Item for adding a new protocol-specific Radio ID range alias identifier
      */
     public class AddRadioIdRangeItem extends MenuItem
@@ -1475,7 +1635,7 @@ public class AliasItemEditor extends Editor<Alias>
 
         public AddRadioIdRangeItem(Protocol protocol)
         {
-            super("Radio ID Range");
+            super(RadioFormat.getIdentifierLabel(protocol) + " Range");
             mProtocol = protocol;
             setOnAction(event -> {
                 RadioRange radioRange = new RadioRange();
@@ -1667,7 +1827,7 @@ public class AliasItemEditor extends Editor<Alias>
 
             if(item != null)
             {
-                if(item instanceof INXDNTypeD || item instanceof INXDNTypeDRange)
+                if(item instanceof INXDNTypeD || item instanceof INXDNTypeDRange || item instanceof ITetraNetworkAlias)
                 {
                     setText(item.overlapProperty().get() ? item + " - Error: Overlap" : item.toString());
                 }

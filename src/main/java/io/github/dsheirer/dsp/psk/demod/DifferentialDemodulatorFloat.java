@@ -20,7 +20,7 @@
 package io.github.dsheirer.dsp.psk.demod;
 
 import io.github.dsheirer.dsp.filter.interpolator.Interpolator;
-import io.github.dsheirer.dsp.filter.interpolator.InterpolatorFactory;
+import io.github.dsheirer.dsp.filter.interpolator.InterpolatorScalar;
 import io.github.dsheirer.dsp.fm.IDemodulator;
 
 /**
@@ -36,7 +36,7 @@ public abstract class DifferentialDemodulatorFloat implements IDemodulator
     protected float mMu;
     protected int mBufferOverlap;
     protected int mInterpolationOffset;
-    protected final Interpolator mInterpolator = InterpolatorFactory.getInterpolator();
+    protected final Interpolator mInterpolator = new InterpolatorScalar();
     private DifferentialDemodulatorFloatScalar mScalar;
 
    /**

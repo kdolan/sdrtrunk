@@ -19,6 +19,7 @@
 package io.github.dsheirer.module.decode.mdc1200;
 
 import io.github.dsheirer.bits.BinaryMessage;
+import io.github.dsheirer.bits.CorrectedBinaryMessage;
 
 /**
  * MDC-1200 forward error correction and CRC validation.
@@ -87,13 +88,22 @@ public final class MDC1200FEC
      */
     public static void writeBack(BinaryMessage buffer, int offset, byte[] data)
     {
+        int corrected = 0;
+
         for(int i = 0; i < 14; i++)
         {
             int b = data[i] & 0xFF;
             for(int j = 0; j < 8; j++)
             {
                 int pos = offset + (i * 8) + j;
-                if((b & (1 << j)) != 0)
+                boolean bit = (b & (1 << j)) != 0;
+
+                if(bit != buffer.get(pos))
+                {
+                    corrected++;
+                }
+
+                if(bit)
                 {
                     buffer.set(pos);
                 }
@@ -102,6 +112,12 @@ public final class MDC1200FEC
                     buffer.clear(pos);
                 }
             }
+        }
+
+        //Record the corrected bits for a corrected message, as the other error correction decoders do
+        if(corrected > 0 && buffer instanceof CorrectedBinaryMessage cbm)
+        {
+            cbm.setCorrectedBitCount(Math.max(cbm.getCorrectedBitCount(), 0) + corrected);
         }
     }
 

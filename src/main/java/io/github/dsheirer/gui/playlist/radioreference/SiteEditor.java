@@ -119,6 +119,7 @@ public class SiteEditor extends GridPane
     private TextField mSiteTextField;
     private TextField mNameTextField;
     private CheckBox mGoToChannelEditorCheckBox;
+    private CheckBox mAutoStartCheckBox;
     private Label mProtocolNotSupportedLabel;
     private RadioReferenceDecoder mRadioReferenceDecoder;
     private EnrichedSite mCurrentSite;
@@ -233,14 +234,14 @@ public class SiteEditor extends GridPane
         HBox aliasListButtonsBox = new HBox();
         aliasListButtonsBox.setAlignment(Pos.CENTER_LEFT);
         aliasListButtonsBox.setSpacing(10);
-        aliasListButtonsBox.getChildren().addAll(getNewAliasListButton(), getNewSystemAliasListButton());
+        aliasListButtonsBox.getChildren().addAll(getNewSystemAliasListButton(), getNewAliasListButton());
         GridPane.setConstraints(aliasListButtonsBox, 2, ++row);
         getChildren().add(aliasListButtonsBox);
 
         HBox createBox = new HBox();
         createBox.setAlignment(Pos.CENTER_LEFT);
         createBox.setSpacing(10);
-        createBox.getChildren().addAll(getCreateChannelConfigurationButton(), getGoToChannelEditorCheckBox());
+        createBox.getChildren().addAll(getCreateChannelConfigurationButton(), getAutoStartCheckBox(), getGoToChannelEditorCheckBox());
         GridPane.setConstraints(createBox, 2, ++row);
         getChildren().addAll(createBox);
 
@@ -288,23 +289,28 @@ public class SiteEditor extends GridPane
         getNameTextField().setDisable(disable || !supported);
         getCreateChannelConfigurationButton().setDisable(disable || !supported);
         getGoToChannelEditorCheckBox().setDisable(disable || !supported);
+        getAutoStartCheckBox().setDisable(disable || !supported);
         getAliasListNameComboBox().setDisable(disable || !supported);
         getNewAliasListButton().setDisable(disable || !supported);
         getNewSystemAliasListButton().setDisable(disable || !supported || system == null);
 
-        //Select an alias list that tracks this site's system, if there is one
-        if(system != null)
-        {
-            String trackingAliasList = mPlaylistManager.getAliasModel().getAliasListNameTracking(system.getSystemId());
+        //Select the auto-updating alias list that tracks this site's system, if there is one.  Otherwise, clear the
+        //selection so that the user doesn't inadvertently reuse an alias list selected for a previous system.
+        String trackingAliasList = system != null ?
+            mPlaylistManager.getAliasModel().getAliasListNameTracking(system.getSystemId()) : null;
 
-            if(trackingAliasList != null)
-            {
-                getAliasListNameComboBox().getSelectionModel().select(trackingAliasList);
-            }
+        if(trackingAliasList != null)
+        {
+            getAliasListNameComboBox().getSelectionModel().select(trackingAliasList);
+        }
+        else
+        {
+            getAliasListNameComboBox().getSelectionModel().clearSelection();
         }
 
         getCreateChannelConfigurationButton().setVisible(false);
         getGoToChannelEditorCheckBox().setVisible(false);
+        getAutoStartCheckBox().setVisible(false);
         getProtocolNotSupportedLabel().setVisible(false);
 
         if(site != null)
@@ -354,6 +360,7 @@ public class SiteEditor extends GridPane
 
                 getCreateChannelConfigurationButton().setVisible(true);
                 getGoToChannelEditorCheckBox().setVisible(true);
+                getAutoStartCheckBox().setVisible(true);
                 getSystemTextField().setText(system.getName());
                 getSiteTextField().setText(mCurrentSite.getDescription());
                 getNameTextField().setText("Control");
@@ -482,6 +489,8 @@ public class SiteEditor extends GridPane
                     gotoChannel = channel;
                 }
 
+                channel.setAutoStart(getAutoStartCheckBox().isSelected());
+
                 mPlaylistManager.getChannelModel().addChannel(channel);
             }
         }
@@ -548,6 +557,8 @@ public class SiteEditor extends GridPane
 
                 channel.setSourceConfiguration(sourceConfig);
             }
+
+            channel.setAutoStart(getAutoStartCheckBox().isSelected());
 
             mPlaylistManager.getChannelModel().addChannel(channel);
 
@@ -626,6 +637,8 @@ public class SiteEditor extends GridPane
                     channel.setSourceConfiguration(sourceConfig);
                 }
 
+                channel.setAutoStart(getAutoStartCheckBox().isSelected());
+
                 mPlaylistManager.getChannelModel().addChannel(channel);
 
                 if(getGoToChannelEditorCheckBox().isSelected())
@@ -652,6 +665,8 @@ public class SiteEditor extends GridPane
                     {
                         gotoChannel = channel;
                     }
+
+                    channel.setAutoStart(getAutoStartCheckBox().isSelected());
 
                     mPlaylistManager.getChannelModel().addChannel(channel);
                 }
@@ -728,6 +743,8 @@ public class SiteEditor extends GridPane
                     channel.setSourceConfiguration(sourceConfig);
                 }
 
+                channel.setAutoStart(getAutoStartCheckBox().isSelected());
+
                 mPlaylistManager.getChannelModel().addChannel(channel);
 
                 if(getGoToChannelEditorCheckBox().isSelected())
@@ -755,6 +772,8 @@ public class SiteEditor extends GridPane
                     {
                         gotoChannel = channel;
                     }
+
+                    channel.setAutoStart(getAutoStartCheckBox().isSelected());
 
                     mPlaylistManager.getChannelModel().addChannel(channel);
                 }
@@ -876,11 +895,13 @@ public class SiteEditor extends GridPane
     {
         if(mNewAliasListButton == null)
         {
-            mNewAliasListButton = new Button("New Alias List");
+            mNewAliasListButton = new Button("New Static Alias List");
+            mNewAliasListButton.setTooltip(new Tooltip("Create an empty alias list.  Aliases are not imported or " +
+                "updated from Radio Reference."));
             mNewAliasListButton.setDisable(true);
             mNewAliasListButton.setOnAction(event -> {
                 TextInputDialog dialog = new TextInputDialog();
-                dialog.setTitle("Create New Alias List");
+                dialog.setTitle("Create Static Alias List");
                 dialog.setHeaderText("Please enter an alias list name (max 25 chars).");
                 dialog.setContentText("Name:");
                 dialog.getEditor().setTextFormatter(new TextFormatter<String>(new MaxLengthUnaryOperator(25)));
@@ -909,9 +930,9 @@ public class SiteEditor extends GridPane
     {
         if(mNewSystemAliasListButton == null)
         {
-            mNewSystemAliasListButton = new Button("New Alias List For System");
+            mNewSystemAliasListButton = new Button("New Auto-Updating Alias List");
             mNewSystemAliasListButton.setTooltip(new Tooltip("Create an alias list with the system's talkgroups " +
-                "that tracks the system on Radio Reference and automatically adds or updates talkgroup aliases"));
+                "that continuously checks Radio Reference and automatically adds or updates talkgroup aliases"));
             mNewSystemAliasListButton.setDisable(true);
             mNewSystemAliasListButton.setOnAction(event -> createSystemAliasList());
         }
@@ -937,7 +958,7 @@ public class SiteEditor extends GridPane
         }
 
         TextInputDialog dialog = new TextInputDialog(systemName);
-        dialog.setTitle("Create New Alias List For System");
+        dialog.setTitle("Create Auto-Updating Alias List");
         dialog.setHeaderText("Create an alias list that tracks the talkgroups for " + mCurrentSystem.getName() +
             ".\nPlease enter an alias list name (max 25 chars).");
         dialog.setContentText("Name:");
@@ -957,7 +978,7 @@ public class SiteEditor extends GridPane
         {
             Alert alert = new Alert(Alert.AlertType.ERROR, "An alias list named [" + name +
                 "] already exists.  Please choose another name.", ButtonType.OK);
-            alert.setTitle("Create New Alias List For System");
+            alert.setTitle("Create Auto-Updating Alias List");
             alert.setHeaderText("Alias List Exists");
             alert.initOwner(getNewSystemAliasListButton().getScene().getWindow());
             alert.showAndWait();
@@ -980,7 +1001,7 @@ public class SiteEditor extends GridPane
                     Alert alert = new Alert(Alert.AlertType.ERROR, "Alias list [" + name + "] was created, but the " +
                         "talkgroups couldn't be imported from Radio Reference.  Use Refresh Now in the Aliases tab " +
                         "to try again.\n\n" + AliasListSynchronizer.getMessage(throwable), ButtonType.OK);
-                    alert.setTitle("Create New Alias List For System");
+                    alert.setTitle("Create Auto-Updating Alias List");
                     alert.setHeaderText("Talkgroup Import Failed");
 
                     if(getScene() != null)
@@ -1228,6 +1249,21 @@ public class SiteEditor extends GridPane
         return mCreateChannelConfigurationButton;
     }
 
+    private CheckBox getAutoStartCheckBox()
+    {
+        if(mAutoStartCheckBox == null)
+        {
+            mAutoStartCheckBox = new CheckBox("Auto-Start");
+            mAutoStartCheckBox.setDisable(true);
+            mAutoStartCheckBox.setVisible(false);
+            mAutoStartCheckBox.setSelected(mSettings.getRadioReferenceSettings().isAutoStartImportedChannels());
+            mAutoStartCheckBox.selectedProperty().addListener((observable, oldValue, selected) ->
+                mSettings.getRadioReferenceSettings().setAutoStartImportedChannels(selected));
+        }
+
+        return mAutoStartCheckBox;
+    }
+
     private CheckBox getGoToChannelEditorCheckBox()
     {
         if(mGoToChannelEditorCheckBox == null)
@@ -1423,8 +1459,11 @@ public class SiteEditor extends GridPane
     {
         if(settingsType == SettingsType.RADIO_REFERENCE)
         {
-            Platform.runLater(() -> getGoToChannelEditorCheckBox().setSelected(mSettings.getRadioReferenceSettings()
-                .isCreateAndShowChannelEditor()));
+            Platform.runLater(() -> {
+                getGoToChannelEditorCheckBox().setSelected(mSettings.getRadioReferenceSettings()
+                    .isCreateAndShowChannelEditor());
+                getAutoStartCheckBox().setSelected(mSettings.getRadioReferenceSettings().isAutoStartImportedChannels());
+            });
         }
     }
 }

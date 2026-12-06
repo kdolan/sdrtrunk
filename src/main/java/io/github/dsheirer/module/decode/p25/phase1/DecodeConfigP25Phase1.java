@@ -24,6 +24,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
 import io.github.dsheirer.module.decode.DecoderType;
+import io.github.dsheirer.module.decode.config.AccessCodeFilter;
+import java.util.List;
 import io.github.dsheirer.source.tuner.channel.ChannelSpecification;
 
 /**
@@ -74,6 +76,7 @@ public class DecodeConfigP25Phase1 extends DecodeConfigP25
     private Modulation mModulation = Modulation.C4FM;
     private String mModulationRaw; // Preserves unknown modulation enum values for round-trip serialization
     private int mConfiguredNAC = 0; // 0 = auto-detect, 1-4095 = configured NAC
+    private AccessCodeFilter mNacFilter = new AccessCodeFilter(AccessCodeFilter.Format.HEX);
     private int mAudioHoldoverMs = DEFAULT_AUDIO_HOLDOVER_MS;
     private boolean mIgnoreEncryptionState = false;
     private boolean mWeakSignalDiversityDisabled = false;
@@ -461,12 +464,49 @@ public class DecodeConfigP25Phase1 extends DecodeConfigP25
     }
 
     /**
+     * Network Access Code (NAC) filter for the channel.
+     */
+    @JacksonXmlProperty(isAttribute = false, localName = "nac_access_filter")
+    public AccessCodeFilter getNacFilter()
+    {
+        return mNacFilter;
+    }
+
+    /**
+     * Sets the Network Access Code (NAC) filter for the channel.
+     * @param nacFilter to apply, or null to remove the filter.
+     */
+    public void setNacFilter(AccessCodeFilter nacFilter)
+    {
+        mNacFilter = nacFilter != null ? nacFilter : new AccessCodeFilter(AccessCodeFilter.Format.HEX);
+    }
+
+    /**
+     * Loads a single NAC filter value from playlists created by earlier builds of this feature (PR #2382) that stored
+     * the filter as a decimal 'nac_filter' attribute.  The value is converted to an enabled, include-mode filter.
+     * There is no getter, so the legacy attribute is read but never written.
+     * @param nac value, where null or zero indicates no filter.
+     */
+    @JacksonXmlProperty(isAttribute = true, localName = "nac_filter")
+    public void setLegacyNacFilter(Integer nac)
+    {
+        if(nac != null && nac > 0 && nac <= NAC_MAXIMUM)
+        {
+            AccessCodeFilter filter = new AccessCodeFilter(AccessCodeFilter.Format.HEX);
+            filter.setEnabled(true);
+            filter.setValueSet(List.of(nac));
+            mNacFilter = filter;
+        }
+    }
+
+    /**
      * Source channel specification for this decoder
      */
     @JsonIgnore
     @Override
     public ChannelSpecification getChannelSpecification()
     {
-        return new ChannelSpecification(24000.0, 12500, 5750.0, 6500.0);
+        return new ChannelSpecification(24000.0, 12500, 5750.0, 6500.0, getModulation() == Modulation.CQPSK ?
+            P25P1DecoderLSM.getChannelFilter() : P25P1DecoderC4FM.getChannelFilter());
     }
 }

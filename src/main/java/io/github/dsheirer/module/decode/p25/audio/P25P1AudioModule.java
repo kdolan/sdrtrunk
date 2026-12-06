@@ -24,6 +24,9 @@ import io.github.dsheirer.audio.squelch.SquelchState;
 import io.github.dsheirer.audio.squelch.SquelchStateEvent;
 import io.github.dsheirer.dsp.gain.SoftLimitedGain;
 import io.github.dsheirer.message.IMessage;
+import io.github.dsheirer.module.decode.config.AccessCodeFilter;
+import io.github.dsheirer.module.decode.p25.phase1.P25P1NacGate;
+import io.github.dsheirer.module.decode.p25.phase1.message.P25P1Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.hdu.HDUMessage;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.IMBEFrameDiagnostic;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
@@ -99,6 +102,7 @@ public class P25P1AudioModule extends ImbeAudioModule
     // this belongs on the client so downstream tone detection sees untouched audio.
     private final SoftLimitedGain mGain = new SoftLimitedGain(2.0f, 0.8f, 0.95f);
     private List<LDUMessage> mCachedLDUMessages = new ArrayList<>();
+    private P25P1NacGate mNacGate = new P25P1NacGate(null);
 
     public P25P1AudioModule(Settings settings, AliasList aliasList)
     {
@@ -160,6 +164,17 @@ public class P25P1AudioModule extends ImbeAudioModule
         super.addAudio(mGain.apply(audioBuffer));
     }
 
+    /**
+     * Sets the Network Access Code (NAC) filter for the audio path.  The audio module receives the decoded message
+     * stream in parallel with the decoder state, so the decoder state's NAC filter does not gate audio: without this
+     * filter, voice frames from a co-channel transmitter with a different NAC would be decoded into the call audio.
+     * @param nacFilter to apply, or null to pass all audio.
+     */
+    public void setNacFilter(AccessCodeFilter nacFilter)
+    {
+        mNacGate = new P25P1NacGate(nacFilter);
+    }
+
     @Override
     protected int getTimeslot()
     {
@@ -176,6 +191,7 @@ public class P25P1AudioModule extends ImbeAudioModule
     public void reset()
     {
         getIdentifierCollection().clear();
+        mNacGate.reset();
     }
 
     @Override
@@ -195,6 +211,12 @@ public class P25P1AudioModule extends ImbeAudioModule
      */
     public void receive(IMessage message)
     {
+        //NAC filter: drop header and voice frames from co-channel transmitters with a non-matching NAC
+        if(message instanceof P25P1Message && !mNacGate.passes(message))
+        {
+            return;
+        }
+
         if(hasAudioCodec())
         {
             if(mEncryptedCallStateEstablished || mIgnoreEncryptionState)
@@ -362,8 +384,9 @@ public class P25P1AudioModule extends ImbeAudioModule
 
             List<byte[]> frames = ldu.getIMBEFrames();
 
-            //Only error correct the frames in sdrtrunk when the JMBE library (version 3+) can synthesize from them
-            List<CorrectedIMBEFrame> correctedFrames = isCorrectedFrameSupported() ? ldu.getCorrectedIMBEFrames() : null;
+            //Frames are error corrected for the voice quality measure.  A JMBE library (version 3+) also synthesizes
+            //audio from the corrected frames.
+            List<CorrectedIMBEFrame> correctedFrames = ldu.getCorrectedIMBEFrames();
 
             for(int x = 0; x < frames.size(); x++)
             {
@@ -409,10 +432,12 @@ public class P25P1AudioModule extends ImbeAudioModule
                                 }
                             }
                             addVoice(repeated);
+                            addVoiceFrameErrors(correctedFrames, x);
                         }
                         else
                         {
                             addVoice(new float[FRAME_SAMPLE_COUNT]);
+                            addVoiceFrameErrors(correctedFrames, x);
                         }
                         continue;
                     }
@@ -424,6 +449,7 @@ public class P25P1AudioModule extends ImbeAudioModule
                 float[] audio = getAudio(frame, correctedFrames != null ? correctedFrames.get(x) : null);
                 mLastGoodFrame = audio.clone();
                 addVoice(audio);
+                addVoiceFrameErrors(correctedFrames, x);
             }
         }
         else
@@ -458,6 +484,17 @@ public class P25P1AudioModule extends ImbeAudioModule
      * mostly silence.  The silence between two pieces of voice is capped at MAX_HELD_SILENCE_FRAMES, so that two
      * fragments recovered seconds apart from a weak transmission don't become seconds of dead air.
      */
+    /**
+     * Records the c0 bit errors of voice frame x for the call's voice quality measure.
+     */
+    private void addVoiceFrameErrors(List<CorrectedIMBEFrame> correctedFrames, int x)
+    {
+        if(correctedFrames != null && x < correctedFrames.size())
+        {
+            addVoiceFrameErrors(correctedFrames.get(x).getErrors()[0]);
+        }
+    }
+
     private void addVoice(float[] audio)
     {
         mPendingSilenceFrames = Math.min(mPendingSilenceFrames, MAX_HELD_SILENCE_FRAMES);

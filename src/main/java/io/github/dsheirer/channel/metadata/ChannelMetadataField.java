@@ -31,6 +31,7 @@ public enum ChannelMetadataField
     DECODER_STATE,
     DECODER_TYPE,
     ACTIVITY_RECORDING,
+    SIGNAL_LEVEL,
     USER_FROM,
     USER_TO;
 }

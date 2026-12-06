@@ -48,15 +48,23 @@ public class MDCMessage extends Message
     private static int[] DIGIT_3 = {71, 70, 69, 68};
     private static int[] IDENTITY = {63, 62, 61, 60, 59, 58, 57, 56, 71, 70, 69, 68, 67, 66, 65, 64};
 
+    private static final int PACKET_1_OFFSET = 40;
+    private static final int PACKET_LENGTH = 112;
+
     private CorrectedBinaryMessage mMessage;
     private MDC1200Identifier mFromIdentifier;
     private List<Identifier> mIdentifiers;
     private boolean mValid;
     private boolean mExtendedBlockValid;
 
+    /**
+     * Constructs a message from a de-interleaved buffer that has not yet been validated: runs FEC and the CRC check on
+     * the first packet (correcting the buffer in place) before any field is read.
+     */
     public MDCMessage(CorrectedBinaryMessage message)
     {
-        this(message, true, false);
+        this(message, message.size() >= PACKET_1_OFFSET + PACKET_LENGTH &&
+            MDC1200FEC.correctAndValidate(message, PACKET_1_OFFSET), false);
     }
 
     public MDCMessage(CorrectedBinaryMessage message, boolean valid)
@@ -98,6 +106,9 @@ public class MDCMessage extends Message
         return mIdentifiers;
     }
 
+    /**
+     * Indicates if the first packet passes its CRC check, after error correction when needed.
+     */
     public boolean isValid()
     {
         return mValid;
@@ -221,7 +232,7 @@ public class MDCMessage extends Message
     {
         StringBuilder sb = new StringBuilder();
 
-        sb.append("MDC1200 UNIT:").append(getFromIdentifier());
+        sb.append("MDC1200 UNIT:").append(String.format("%04X", getFromIdentifier().getValue()));
         if(isEmergency())
         {
             sb.append(" **EMERGENCY**");

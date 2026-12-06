@@ -26,6 +26,9 @@ import io.github.dsheirer.controller.channel.ChannelEvent;
 import io.github.dsheirer.controller.channel.IChannelEventListener;
 import io.github.dsheirer.controller.channel.IChannelEventProvider;
 import io.github.dsheirer.controller.channel.event.ChannelStartProcessingRequest;
+import io.github.dsheirer.health.CallOutcome;
+import io.github.dsheirer.health.CallTally;
+import io.github.dsheirer.health.HealthRegistry;
 import io.github.dsheirer.identifier.Form;
 import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.identifier.IdentifierClass;
@@ -111,6 +114,8 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
     private static final LoggingSuppressor LOGGING_SUPPRESSOR = new LoggingSuppressor(mLog);
     public static final String CHANNEL_START_REJECTED = "CHANNEL START REJECTED";
     public static final String MAX_TRAFFIC_CHANNELS_EXCEEDED = "MAX TRAFFIC CHANNELS EXCEEDED";
+    private static final String IGNORE_DATA_CALL = "DATA CALL";
+    private static final String IGNORE_DO_NOT_FOLLOW = "DO NOT FOLLOW";
 
     private Queue<Channel> mAvailablePhase1TrafficChannelQueue = new LinkedTransferQueue<>();
     private Queue<Channel> mAvailablePhase2TrafficChannelQueue = new LinkedTransferQueue<>();
@@ -125,6 +130,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
     private Listener<IDecodeEvent> mDecodeEventListener;
     private final TrafficChannelTeardownMonitor mTrafficChannelTeardownMonitor = new TrafficChannelTeardownMonitor();
     private final Channel mParentChannel;
+    private CallTally mCallTally;
     private ScrambleParameters mPhase2ScrambleParameters;
     private Listener<IMessage> mMessageListener;
     private boolean mIgnoreDataCalls;
@@ -552,7 +558,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
     {
         long frequency = channel != null ? channel.getDownlinkFrequency() : 0;
 
-        if(frequency > 0)
+        if(frequency > 0 && !mIgnoreDataCalls)
         {
             mLock.lock();
 
@@ -1228,17 +1234,14 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
      * @param identifierCollection containing identifiers for the call
      * @param timestamp of the request event
      */
-    private void requestTrafficChannelStart(Channel trafficChannel, APCO25Channel apco25Channel,
+    private boolean requestTrafficChannelStart(Channel trafficChannel, APCO25Channel apco25Channel,
                                             IdentifierCollection identifierCollection, long timestamp)
     {
         if(apco25Channel != null && apco25Channel.getDownlinkFrequency() > 0 && getInterModuleEventBus() != null)
         {
             SourceConfigTuner sourceConfig = new SourceConfigTuner();
             sourceConfig.setFrequency(apco25Channel.getDownlinkFrequency());
-            if(mParentChannel.getSourceConfiguration() instanceof SourceConfigTuner parentConfigTuner)
-            {
-                sourceConfig.setPreferredTuner(parentConfigTuner.getPreferredTuner());
-            }
+            sourceConfig.setPreferredTuner(getPreferredTuner(mParentChannel));
             trafficChannel.setSourceConfiguration(sourceConfig);
 
             //If this is a phase2 request and we have scramble/randomizer parameters, set them
@@ -1255,6 +1258,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
             startChannelRequest.addPreloadDataContent(new PatchGroupPreLoadDataContent(identifierCollection, timestamp));
             startChannelRequest.addPreloadDataContent(new P25FrequencyBandPreloadDataContent(mFrequencyBandMap.values()));
             getInterModuleEventBus().post(startChannelRequest);
+            return true;
         }
         else
         {
@@ -1267,7 +1271,60 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
             {
                 mAvailablePhase2TrafficChannelQueue.add(trafficChannel);
             }
+
+            return false;
         }
+    }
+
+    /**
+     * Calls announced by this control channel and what became of each, for node health reports.  Counted from the
+     * first channel grant, as on DMR and NXDN: a conventional P25 channel, which grants none, is reported as a channel
+     * whatever control messages (a call alert, a status) it decodes, never as a trunked site with no calls.
+     */
+    private CallTally calls()
+    {
+        if(mCallTally == null)
+        {
+            mCallTally = HealthRegistry.getInstance().calls(mParentChannel);
+        }
+
+        return mCallTally;
+    }
+
+    /**
+     * Reason a grant is left untuned, or null to tune it.
+     */
+    private String getIgnoreReason(IdentifierCollection ic, boolean isDataChannelGrant, DecodeEventType decodeEventType)
+    {
+        if(mIgnoreDataCalls && isDataGrant(isDataChannelGrant, decodeEventType))
+        {
+            return IGNORE_DATA_CALL;
+        }
+
+        if(isDoNotFollow(ic.getToIdentifier()))
+        {
+            return IGNORE_DO_NOT_FOLLOW;
+        }
+
+        return null;
+    }
+
+    /**
+     * Health report outcome for a grant left untuned for the reason from getIgnoreReason().
+     */
+    private static CallOutcome ignoreOutcome(String ignoreReason)
+    {
+        return IGNORE_DATA_CALL.equals(ignoreReason) ? CallOutcome.DATA : CallOutcome.IGNORED;
+    }
+
+    /**
+     * Some data grants (L3Harris private and unit-to-unit data) are typed as data calls without being listed as data
+     * channel grants, so the event type is checked as well.
+     */
+    private static boolean isDataGrant(boolean isDataChannelGrant, DecodeEventType decodeEventType)
+    {
+        return isDataChannelGrant || decodeEventType == DecodeEventType.DATA_CALL ||
+            decodeEventType == DecodeEventType.DATA_CALL_ENCRYPTED;
     }
 
     /**
@@ -1288,6 +1345,8 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                                                   boolean isDataChannelGrant, long timestamp, String context)
     {
         long frequency = apco25Channel.getDownlinkFrequency();
+        String ignoreReason = getIgnoreReason(ic, isDataChannelGrant, decodeEventType);
+        boolean ignore = ignoreReason != null;
 
         P25ChannelEventTracker tracker = getTrackerRemoveIfStale(frequency, P25P1Message.TIMESLOT_1, timestamp);
 
@@ -1319,7 +1378,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
 
             //Even though we have a tracked event, the initial channel grant may have been rejected.  Check to see if there
             //is a traffic channel allocated.  If not, allocate one and update the event description.
-            if(!mAllocatedTrafficChannelMap.containsKey(frequency) && !(mIgnoreDataCalls && isDataChannelGrant) &&
+            if(!mAllocatedTrafficChannelMap.containsKey(frequency) && !ignore &&
                 !(mIgnoreEncryptedCalls && tracker.isEncrypted()))
             {
                 Channel trafficChannel = mAvailablePhase1TrafficChannelQueue.poll();
@@ -1337,27 +1396,30 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                     tracker.addChannelDescriptorIfMissing(apco25Channel);
                     broadcast(tracker);
 
-                    requestTrafficChannelStart(trafficChannel, apco25Channel, ic, timestamp);
+                    startAndTally(tracker, trafficChannel, apco25Channel, ic, timestamp);
                 }
                 else
                 {
                     tracker.setDetails(MAX_TRAFFIC_CHANNELS_EXCEEDED);
+                    tracker.tally(calls(), CallOutcome.NO_RECORDER);
                 }
             }
 
+            tallyFollowedOrIgnored(tracker, frequency, isDataChannelGrant);
             return;
         }
 
-        if(mIgnoreDataCalls && isDataChannelGrant)
+        if(ignore)
         {
             if(tracker == null)
             {
                 P25ChannelGrantEvent event = P25ChannelGrantEvent.builder(decodeEventType, timestamp, serviceOptions)
                         .channelDescriptor(apco25Channel)
-                        .details("IGNORED: PHASE 1 DATA CALL " + (serviceOptions != null ? serviceOptions : ""))
+                        .details("IGNORED: PHASE 1 " + ignoreReason + " " + (serviceOptions != null ? serviceOptions : ""))
                         .identifiers(ic)
                         .build();
                 tracker = new P25ChannelEventTracker(event);
+                tracker.tally(calls(), ignoreOutcome(ignoreReason));
                 addTracker(tracker, frequency, P25P1Message.TIMESLOT_1);
                 broadcast(tracker);
             }
@@ -1376,12 +1438,13 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                     .build();
             tracker = new P25ChannelEventTracker(event);
             tracker.setEncrypted(true);
+            tracker.tally(calls(), CallOutcome.ENCRYPTED);
             addTracker(tracker, frequency, P25P1Message.TIMESLOT_1);
             broadcast(tracker);
             return;
         }
 
-        String details = isDataChannelGrant ? "PHASE 1 DATA CHANNEL GRANT " : "PHASE 1 CHANNEL GRANT " +
+        String details = (isDataChannelGrant ? "PHASE 1 DATA CHANNEL GRANT " : "PHASE 1 CHANNEL GRANT ") +
                 (serviceOptions != null ? serviceOptions : "");
 
         P25ChannelGrantEvent event = P25ChannelGrantEvent.builder(decodeEventType, timestamp, serviceOptions)
@@ -1401,13 +1464,55 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
             if(trafficChannel == null)
             {
                 tracker.setDetails(MAX_TRAFFIC_CHANNELS_EXCEEDED + " - " + (event.getDetails() != null ? event.getDetails() : ""));
+                tracker.tally(calls(), CallOutcome.NO_RECORDER);
                 return;
             }
 
-            requestTrafficChannelStart(trafficChannel, apco25Channel, ic, timestamp);
+            startAndTally(tracker, trafficChannel, apco25Channel, ic, timestamp);
+        }
+        else
+        {
+            tracker.tally(calls(), CallOutcome.RECORDED);
         }
 
         broadcast(tracker);
+    }
+
+    /**
+     * Starts a traffic channel for a call and counts the call as recorded.  It's counted before the request, because a
+     * request no tuner can take is rejected while it's made (the rejection moves the call to noSource), and a call
+     * counted after would be counted recorded over it.  A grant whose channel can't be turned into a frequency is
+     * never requested: noFrequency.
+     */
+    private void startAndTally(P25ChannelEventTracker tracker, Channel trafficChannel, APCO25Channel apco25Channel,
+                               IdentifierCollection ic, long timestamp)
+    {
+        tracker.tally(calls(), CallOutcome.RECORDED);
+
+        if(!requestTrafficChannelStart(trafficChannel, apco25Channel, ic, timestamp))
+        {
+            tracker.tally(calls(), CallOutcome.NO_FREQUENCY);
+        }
+    }
+
+    /**
+     * Counts a continuing call that this update didn't try to allocate a traffic channel for: followed when a
+     * traffic channel is running on its frequency, or ignored by the user's choice.
+     */
+    private void tallyFollowedOrIgnored(P25ChannelEventTracker tracker, long frequency, boolean isDataChannelGrant)
+    {
+        if(mAllocatedTrafficChannelMap.containsKey(frequency))
+        {
+            tracker.tally(calls(), CallOutcome.RECORDED);
+        }
+        else if(mIgnoreDataCalls && isDataChannelGrant)
+        {
+            tracker.tally(calls(), CallOutcome.DATA);
+        }
+        else if(mIgnoreEncryptedCalls && tracker.isEncrypted())
+        {
+            tracker.tally(calls(), CallOutcome.ENCRYPTED);
+        }
     }
 
     /**
@@ -1435,6 +1540,8 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
         int timeslot = apco25Channel.getTimeslot();
         long frequency = apco25Channel.getDownlinkFrequency();
         ic.setTimeslot(timeslot);
+        String ignoreReason = getIgnoreReason(ic, isDataChannelGrant, decodeEventType);
+        boolean ignore = ignoreReason != null;
 
         P25ChannelEventTracker tracker = getTrackerRemoveIfStale(apco25Channel, timestamp);
 
@@ -1467,7 +1574,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
             //Note: a phase 2 traffic channel carries two timeslots.  An encrypted call on this timeslot doesn't cause
             //the channel to be allocated, but a clear call on the other timeslot will allocate the channel through
             //its own tracker and then both timeslots are processed by the traffic channel.
-            if(!mAllocatedTrafficChannelMap.containsKey(frequency) && !(mIgnoreDataCalls && isDataChannelGrant) &&
+            if(!mAllocatedTrafficChannelMap.containsKey(frequency) && !ignore &&
                 !(mIgnoreEncryptedCalls && tracker.isEncrypted()) && (getCurrentControlFrequency() != frequency))
             {
                 Channel trafficChannel = mAvailablePhase2TrafficChannelQueue.poll();
@@ -1477,27 +1584,39 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                     tracker.setDetails("PHASE 2 CHANNEL GRANT " + (serviceOptions != null ? serviceOptions : ""));
                     tracker.addChannelDescriptorIfMissing(apco25Channel);
                     broadcast(tracker);
-                    requestTrafficChannelStart(trafficChannel, apco25Channel, ic, timestamp);
+
+                    startAndTally(tracker, trafficChannel, apco25Channel, ic, timestamp);
                 }
                 else
                 {
                     tracker.setDetails(MAX_TRAFFIC_CHANNELS_EXCEEDED);
+                    tracker.tally(calls(), CallOutcome.NO_RECORDER);
                 }
+            }
+
+            if(getCurrentControlFrequency() == frequency)
+            {
+                tracker.tally(calls(), CallOutcome.RECORDED);
+            }
+            else
+            {
+                tallyFollowedOrIgnored(tracker, frequency, isDataChannelGrant);
             }
 
             return;
         }
 
-        if(mIgnoreDataCalls && isDataChannelGrant && tracker == null)
+        if(ignore && tracker == null)
         {
             P25ChannelGrantEvent event = P25ChannelGrantEvent.builder(decodeEventType, timestamp, serviceOptions)
                 .channelDescriptor(apco25Channel)
-                .details("PHASE 2 DATA CALL IGNORED: " + (serviceOptions != null ? serviceOptions : ""))
+                .details("PHASE 2 " + ignoreReason + " IGNORED: " + (serviceOptions != null ? serviceOptions : ""))
                 .identifiers(ic)
                 .timeslot(apco25Channel.getTimeslot())
                 .build();
 
             tracker = new P25ChannelEventTracker(event);
+            tracker.tally(calls(), ignoreOutcome(ignoreReason));
             addTracker(tracker, frequency, timeslot);
             broadcast(tracker);
             return;
@@ -1516,6 +1635,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
 
             tracker = new P25ChannelEventTracker(event);
             tracker.setEncrypted(true);
+            tracker.tally(calls(), CallOutcome.ENCRYPTED);
             addTracker(tracker, frequency, timeslot);
             broadcast(tracker);
             return;
@@ -1540,11 +1660,17 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
             if(trafficChannel == null)
             {
                 tracker.setDetails(MAX_TRAFFIC_CHANNELS_EXCEEDED + " - IGNORED");
+                tracker.tally(calls(), CallOutcome.NO_RECORDER);
             }
             else
             {
-                requestTrafficChannelStart(trafficChannel, apco25Channel, ic, timestamp);
+                startAndTally(tracker, trafficChannel, apco25Channel, ic, timestamp);
             }
+        }
+        else
+        {
+            //A traffic channel is running on the frequency, or it's the control channel's own: followed.
+            tracker.tally(calls(), CallOutcome.RECORDED);
         }
 
         broadcast(tracker);
@@ -1882,6 +2008,11 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                                         //processing manager set the 'tuner not available' in the details already
                                         P25ChannelEventTracker tracker = getTracker(rejectedFrequency, P25P1Message.TIMESLOT_1);
 
+                                        if(tracker != null && tracker.getCallOutcome() == CallOutcome.RECORDED)
+                                        {
+                                            tracker.tally(calls(), CallOutcome.NO_SOURCE);
+                                        }
+
                                         if(tracker != null && !tracker.getEvent().getDetails().contains(CHANNEL_START_REJECTED))
                                         {
                                             tracker.setDetails(CHANNEL_START_REJECTED + " " + channelEvent.getDescription() +
@@ -1933,6 +2064,10 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                                         P25ChannelEventTracker tracker = getTracker(rejectedFrequency, P25P1Message.TIMESLOT_1);
                                         if (tracker != null)
                                         {
+                                            if(tracker.getCallOutcome() == CallOutcome.RECORDED)
+                                            {
+                                                tracker.tally(calls(), CallOutcome.NO_SOURCE);
+                                            }
                                             broadcast(tracker);
                                         }
 
@@ -1941,6 +2076,10 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                                         P25ChannelEventTracker tracker2 = getTracker(rejectedFrequency, P25P1Message.TIMESLOT_2);
                                         if (tracker2 != null)
                                         {
+                                            if(tracker2.getCallOutcome() == CallOutcome.RECORDED)
+                                            {
+                                                tracker2.tally(calls(), CallOutcome.NO_SOURCE);
+                                            }
                                             broadcast(tracker2);
                                         }
                                     });

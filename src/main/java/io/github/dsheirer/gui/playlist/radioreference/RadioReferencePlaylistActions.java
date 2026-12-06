@@ -114,8 +114,22 @@ public class RadioReferencePlaylistActions
         {
             return EnumSet.of(DecoderType.MPT1327);
         }
+        else if(protocol.startsWith("edacs") && RadioReferenceDecoder.isExtendedAddressing(protocol))
+        {
+            //Only EDACS Extended Addressing is supported
+            return EnumSet.of(DecoderType.EDACS);
+        }
+        else if(protocol.startsWith("motorola") && RadioReferenceDecoder.isMotorolaTypeIIVoice(site.voice()))
+        {
+            //Analog voice, or analog mixed with APCO25.  A Motorola site with APCO25 voice only is not supported.
+            return EnumSet.of(DecoderType.MOTOROLA_TYPE_II);
+        }
+        else if(protocol.startsWith("tetra"))
+        {
+            return EnumSet.of(DecoderType.TETRA);
+        }
 
-        //Motorola Type II, EDACS and other control channels aren't supported
+        //Other control channels aren't supported
         return EnumSet.noneOf(DecoderType.class);
     }
 
@@ -579,7 +593,10 @@ public class RadioReferencePlaylistActions
         String system = source.length > 0 ? source[0] : null;
         String site = source.length > 2 ? source[2] : source.length > 1 ? source[1] : null;
         String name = candidate.alphaTag() != null ? candidate.alphaTag() : candidate.title();
-        Channel channel = RadioReferenceChannelFactory.conventional(mode, candidate.frequencyHz(), system, site, name);
+        //The candidate's location decides the country for the US narrowband correction
+        boolean unitedStates = RadioReferenceNarrowband.isUnitedStatesLocation(candidate.latitude(), candidate.longitude());
+        Channel channel = RadioReferenceChannelFactory.conventional(mode, candidate.frequencyHz(), system, site, name,
+            candidate.tone(), unitedStates);
 
         if(channel == null)
         {

@@ -200,6 +200,7 @@ public class P25P1DecoderState extends DecoderState implements IChannelEventList
     private final Listener<ChannelEvent> mChannelEventListener;
     private final P25TrafficChannelManager mTrafficChannelManager;
     private ServiceOptions mCurrentServiceOptions;
+    private final P25P1NacGate mNacGate;
 
     // Signal energy provider for audio continuity holdover decisions
     private ISignalEnergyProvider mSignalEnergyProvider;
@@ -241,7 +242,9 @@ public class P25P1DecoderState extends DecoderState implements IChannelEventList
     public P25P1DecoderState(Channel channel, P25TrafficChannelManager trafficChannelManager)
     {
         mChannel = channel;
-        mModulation = ((DecodeConfigP25Phase1)channel.getDecodeConfiguration()).getModulation();
+        DecodeConfigP25Phase1 config = (DecodeConfigP25Phase1)channel.getDecodeConfiguration();
+        mModulation = config.getModulation();
+        mNacGate = new P25P1NacGate(config.getNacFilter());
         mNetworkConfigurationMonitor = new P25P1NetworkConfigurationMonitor(mModulation);
 
         if(trafficChannelManager != null)
@@ -338,6 +341,14 @@ public class P25P1DecoderState extends DecoderState implements IChannelEventList
     @Override
     public void receive(IMessage iMessage)
     {
+        //NAC filter: drop messages from co-channel transmitters with a non-matching NAC.  Talker alias and link control
+        //messages assembled by the message processor carry no NAC, so they follow the decision for the most recent
+        //message that did (the LDU/TDULC fragments that they were assembled from).
+        if(isNacFiltered(iMessage) && !mNacGate.passes(iMessage))
+        {
+            return;
+        }
+
         if(iMessage instanceof P25P1Message message)
         {
             if(P25PipelineDiagnostics.isEnabled())
@@ -412,6 +423,16 @@ public class P25P1DecoderState extends DecoderState implements IChannelEventList
     private TalkerAliasManager getTalkerAliasManager()
     {
         return mTrafficChannelManager.getTalkerAliasManager();
+    }
+
+    /**
+     * Indicates if the message is subject to the NAC filter: P25 Phase 1 messages, which carry the NAC, and the
+     * talker alias and link control messages that the message processor assembles from them.
+     */
+    private static boolean isNacFiltered(IMessage message)
+    {
+        return message instanceof P25P1Message || message instanceof MotorolaTalkerAliasComplete ||
+            message instanceof LinkControlWord;
     }
 
     /**
@@ -547,7 +568,11 @@ public class P25P1DecoderState extends DecoderState implements IChannelEventList
         mTrafficChannelManager.processP1TrafficCurrentUser(getCurrentFrequency(), getCurrentChannel(), decodeEventType,
                 serviceOptions, mic, timestamp, null, lcw.toString());
 
-        if(serviceOptions.isEncrypted())
+        //Only enter the ENCRYPTED state once the HDU/LDU2 algorithm ID has confirmed it.  The ENCRYPTED state can't
+        //change back to CALL, so entering it on the link control flag alone (ie late entry without the HDU) leaves a
+        //clear call that some radios mis-flag stuck in ENCRYPTED.  The audio module holds audio until the HDU/LDU2
+        //establishes the encryption state, so the CALL state here never releases encrypted audio.
+        if(serviceOptions.isEncrypted() && mCallEncryptedByAlgorithm != null)
         {
             broadcast(new DecoderStateEvent(this, Event.CONTINUATION, State.ENCRYPTED));
         }
@@ -1272,7 +1297,7 @@ public class P25P1DecoderState extends DecoderState implements IChannelEventList
         {
             processSNDCP(sndcp);
         }
-        else if(message instanceof PacketMessage packetMessage)
+        else if(message.isValid() && message instanceof PacketMessage packetMessage)
         {
             IPacket packet = packetMessage.getPacket();
 
@@ -2430,6 +2455,7 @@ public class P25P1DecoderState extends DecoderState implements IChannelEventList
                 resetState();
                 mTalkerAliasTracker.reset();
                 mNetworkConfigurationMonitor.reset();
+                mNacGate.reset();
                 break;
             case NOTIFICATION_SOURCE_FREQUENCY:
                 long frequency = event.getFrequency();
