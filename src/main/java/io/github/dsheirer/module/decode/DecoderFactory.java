@@ -183,6 +183,7 @@ public class DecoderFactory
         List<Module> modules = getPrimaryModules(channelMapModel, channel, aliasModel, settings,
                 trafficChannelManager, channelDescriptor);
         modules.addAll(getAuxiliaryDecoders(channel.getAuxDecodeConfiguration(), settings));
+        wirePreSquelchAuxDecoders(modules);
         return modules;
     }
 
@@ -1022,6 +1023,47 @@ public class DecoderFactory
      * @param config - auxiliary configuration
      * @return - list of auxiliary decoders
      */
+    /**
+     * Experimental (-Dnbfm.mdc.presquelch=true): feeds an NBFM channel's MDC-1200 aux decoder the continuous,
+     * pre-squelch demodulated audio instead of the squelch gated audio, so that a burst at the very start of a
+     * transmission (or a back-to-back keyup) doesn't depend on the noise squelch opening in time.  MDC messages are CRC
+     * validated, so decoding the noise between transmissions produces no false decodes.
+     */
+    private static final int PRE_SQUELCH_ACCEPT_GRACE_SAMPLES = 2000; //250 ms at 8 kHz
+
+    private static void wirePreSquelchAuxDecoders(List<Module> modules)
+    {
+        if(!Boolean.getBoolean("nbfm.mdc.presquelch"))
+        {
+            return;
+        }
+
+        NBFMDecoder nbfm = null;
+
+        for(Module module: modules)
+        {
+            if(module instanceof NBFMDecoder decoder)
+            {
+                nbfm = decoder;
+            }
+        }
+
+        if(nbfm == null)
+        {
+            return;
+        }
+
+        for(Module module: modules)
+        {
+            if(module instanceof MDCDecoder mdc)
+            {
+                NBFMDecoder source = nbfm;
+                mdc.setPreSquelchFeed(true, () -> source.isSquelchOpenWithin(PRE_SQUELCH_ACCEPT_GRACE_SAMPLES));
+                nbfm.addPreSquelchAudioListener(mdc::receivePreSquelch);
+            }
+        }
+    }
+
     public static List<Module> getAuxiliaryDecoders(AuxDecodeConfiguration config, Settings settings)
     {
         List<Module> modules = new ArrayList<>();

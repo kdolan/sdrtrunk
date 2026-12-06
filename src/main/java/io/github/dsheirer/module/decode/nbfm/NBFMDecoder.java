@@ -77,6 +77,13 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
     private IRealDecimationFilter mIDecimationFilter;
     private IRealDecimationFilter mQDecimationFilter;
     private Listener<float[]> mResampledBufferListener;
+    //Fork: continuous (pre-squelch) demodulated audio for aux data decoders (MDC-1200), so that a data burst at the
+    //start of a transmission doesn't depend on the noise squelch opening (and the post-squelch resampler restarting)
+    //in time.  Empty unless DecoderFactory registers a listener.
+    private final List<Listener<float[]>> mPreSquelchAudioListeners = new ArrayList<>();
+    private RealResampler mPreSquelchResampler;
+    private long mPreSquelchSampleCount;
+    private long mLastUnsquelchedSample = Long.MIN_VALUE / 2;
     private Listener<DecoderStateEvent> mDecoderStateEventListener;
     private RealResampler mResampler;
     private final double mChannelBandwidth;
@@ -312,6 +319,26 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
     }
 
     /**
+     * Indicates if the noise squelch is open, or closed within the specified number of samples of the 8 kHz pre-squelch
+     * audio stream.  A pre-squelch aux decoder accepts a message only then, so that it decodes nothing from the noise
+     * between transmissions.
+     * @param samples grace period after the squelch closes, at 8 kHz
+     */
+    public boolean isSquelchOpenWithin(int samples)
+    {
+        return !mNoiseSquelch.isSquelched() || mPreSquelchSampleCount - mLastUnsquelchedSample <= samples;
+    }
+
+    /**
+     * Registers a listener to receive the continuous demodulated audio, resampled to 8 kHz, regardless of the noise
+     * squelch state.  For aux data decoders whose messages are validated (e.g. by CRC); see isSquelchOpenWithin().
+     */
+    public void addPreSquelchAudioListener(Listener<float[]> listener)
+    {
+        mPreSquelchAudioListeners.add(listener);
+    }
+
+    /**
      * Implements the IRealBufferProvider interface to deregister a listener from receiving demodulated audio samples.
      */
     @Override
@@ -355,7 +382,17 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
          *  - processes resample audio for squelch decoders via the resampler listener
          *  - broadcasts audio to downstream registered listeners, such as audioModule as determined by DecoderFactory
          */
+        if(!mPreSquelchAudioListeners.isEmpty() && mPreSquelchResampler != null)
+        {
+            mPreSquelchResampler.resample(demodulated);
+        }
+
         mNoiseSquelch.process(demodulated);
+
+        if(!mNoiseSquelch.isSquelched())
+        {
+            mLastUnsquelchedSample = mPreSquelchSampleCount;
+        }
 
         //Once we process the sample buffer, if the ending state is squelch closed, update the decoder state that we
         // are idle.
@@ -505,6 +542,15 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
         mResampler = new RealResampler(decimatedSampleRate, DEMODULATED_AUDIO_SAMPLE_RATE, 4192, 512);
 
         mResampler.setListener(NBFMDecoder.this::processResampledAudio);
+
+        mPreSquelchResampler = new RealResampler(decimatedSampleRate, DEMODULATED_AUDIO_SAMPLE_RATE, 4192, 512);
+        mPreSquelchResampler.setListener(resampled -> {
+            mPreSquelchSampleCount += resampled.length;
+            for(Listener<float[]> listener: mPreSquelchAudioListeners)
+            {
+                listener.receive(resampled);
+            }
+        });
 
     }
 

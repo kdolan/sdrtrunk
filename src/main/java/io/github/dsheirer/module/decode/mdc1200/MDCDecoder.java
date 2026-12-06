@@ -59,6 +59,8 @@ public class MDCDecoder extends AbstractAFSKDecoder
     private static final long DEDUP_WINDOW_SAMPLES = 4000;
 
     private final int mSyncBitErrorThreshold;
+    private boolean mPreSquelchFeed;
+    private java.util.function.BooleanSupplier mAcceptGate;
 
     //Branch A (real correlator): the base AbstractAFSKDecoder chain.
     private NRZDecoder mNRZDecoder;
@@ -107,7 +109,8 @@ public class MDCDecoder extends AbstractAFSKDecoder
         mMessageFramer.addMessageListener(mMessageProcessor);
         //Branch A forwards CRC-valid decodes (de-duplicated) and also its CRC-fail messages (for
         //diagnostics/logging); branch B forwards only its CRC-valid decodes.
-        mMessageProcessor.addMessageListener(message -> forward(message, true));
+        //With a pre-squelch feed the decoder runs on the noise between transmissions, so CRC-fail messages are noise.
+        mMessageProcessor.addMessageListener(message -> forward(message, !mPreSquelchFeed));
 
         //Branch B - quadrature correlator, independent AFSK chain over the same audio.
         mQuadratureDecoder = new AFSK1200Decoder(AFSK1200Decoder.Output.INVERTED, true);
@@ -121,8 +124,34 @@ public class MDCDecoder extends AbstractAFSKDecoder
         mQuadratureProcessor.addMessageListener(message -> forward(message, false));
     }
 
+    /**
+     * Switches this decoder to a pre-squelch feed: the processing chain's (squelch gated) demodulated audio is ignored
+     * and the source calls receivePreSquelch() with continuous audio instead.
+     */
+    public void setPreSquelchFeed(boolean preSquelchFeed, java.util.function.BooleanSupplier acceptGate)
+    {
+        mPreSquelchFeed = preSquelchFeed;
+        mAcceptGate = acceptGate;
+    }
+
+    /**
+     * Continuous (pre-squelch) demodulated audio at 8 kHz.
+     */
+    public void receivePreSquelch(float[] realBuffer)
+    {
+        decode(realBuffer);
+    }
+
     @Override
     public void receive(float[] realBuffer)
+    {
+        if(!mPreSquelchFeed)
+        {
+            decode(realBuffer);
+        }
+    }
+
+    private void decode(float[] realBuffer)
     {
         mSampleCounter += realBuffer.length;
         super.receive(realBuffer);              //branch A
@@ -144,6 +173,13 @@ public class MDCDecoder extends AbstractAFSKDecoder
         {
             if(mdc.isValid())
             {
+                //Pre-squelch feed: accept only while the channel's squelch is open (or just closed), not from the noise
+                //between transmissions
+                if(mAcceptGate != null && !mAcceptGate.getAsBoolean())
+                {
+                    return;
+                }
+
                 String key = mdc.getFromIdentifier().getValue() + ":" + mdc.getOpcode() + ":" + mdc.isBOT();
                 Long last = mRecentDecodes.get(key);
 

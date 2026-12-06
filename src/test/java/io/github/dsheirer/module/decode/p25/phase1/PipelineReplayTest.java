@@ -176,6 +176,7 @@ public class PipelineReplayTest
         if(sPlaylistChannel != null)
         {
             channel.setDecodeConfiguration(sPlaylistChannel.getDecodeConfiguration());
+            channel.setAuxDecodeConfiguration(sPlaylistChannel.getAuxDecodeConfiguration());
         }
         else
         {
@@ -252,6 +253,11 @@ public class PipelineReplayTest
                         ldu.isIMBEFrameReceived(k), unrecoverable));
                 }
             }
+            if(!(msg instanceof P25P1Message))
+            {
+                //Aux decoder (e.g. MDC-1200) and other protocol messages, with the file time they were decoded at
+                System.out.printf("  [%7.2fs] %s %s%n", samplesFed[0] / 50000.0, msg.isValid() ? "VALID " : "FAILED", msg);
+            }
             if(msg instanceof P25P1Message p)
             {
                 String duid = p.getDUID().name();
@@ -272,6 +278,7 @@ public class PipelineReplayTest
         // 3. Squelch state listener — track squelch open/close
         processingChain.addSquelchStateListener(event -> {
             squelchEvents.add(event.getSquelchState().name());
+            System.out.printf("  [%7.2fs] %s%n", samplesFed[0] / 50000.0, event.getSquelchState().name());
         });
 
         // 4. Audio segment listener — count and measure audio output
@@ -501,6 +508,7 @@ public class PipelineReplayTest
         if(sPlaylistChannel != null)
         {
             channel.setDecodeConfiguration(sPlaylistChannel.getDecodeConfiguration());
+            channel.setAuxDecodeConfiguration(sPlaylistChannel.getAuxDecodeConfiguration());
         }
         else
         {
@@ -550,6 +558,16 @@ public class PipelineReplayTest
             }
         }
 
+        // File-time stamped aux decoder messages and squelch events
+        long[] fileSamples = {0};
+        processingChain.addMessageListener(msg -> {
+            if(!(msg instanceof P25P1Message))
+            {
+                System.out.printf("  [%7.2fs] %s %s%n", fileSamples[0] / 50000.0, msg.isValid() ? "VALID " : "FAILED", msg);
+            }
+        });
+        processingChain.addSquelchStateListener(event ->
+            System.out.printf("  [%7.2fs] %s%n", fileSamples[0] / 50000.0, event.getSquelchState().name()));
         // Audio segment listener
         File[] currentFile = {files[0]};
         processingChain.addAudioSegmentListener(segment -> {
@@ -589,9 +607,12 @@ public class PipelineReplayTest
 
             try(TestComplexSource fileSource = new TestComplexSource(files[f], frequency))
             {
+                fileSamples[0] = 0;
+                System.out.println("  --- " + files[f].getName());
                 fileSource.setListener(chainBroadcaster);
                 while(fileSource.next(2048))
                 {
+                    fileSamples[0] += 2048;
                     // Simulate heartbeat every ~50ms worth of samples (2500 samples at 50kHz)
                     // This triggers checkState() which enforces fade timeouts like the live system
                     firstSource.getHeartbeatManager().broadcast();
