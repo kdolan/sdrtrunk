@@ -36,14 +36,14 @@ public class P25P1SymbolProcessorC4FM extends C4FMSymbolProcessor
     //sync detections slowly corrected it.  Only recalibrating for error free sync detections and a 0.2 loop gain for
     //error free sync detections increased LSM valid messages 1.4% at 12 dB, 4.3% at 9 dB, 8% at 6 dB and 9.7% at 3 dB
     //(in-band carrier to noise), with fewer invalid messages and no change without injected noise.
-    //
-    //Fork: kept at the pre-#2899 behaviour (recalibrate on any sync, default 0.05 loop gain) pending a decision.  On
-    //this fork's C4FM corpus (with weak-signal diversity) the upstream values (0 bit errors, 0.2 gain) recovered less
-    //voice (p25-c4fm-l_03 Plaistow 9.18 -> 8.46 s, p25-c4fm-g_03 1.80 -> 0.90 s) for +0.00..+0.04 quality score, and
-    //let a known-unrecoverable LDU of the weak unit (p25-c4fm-g_01) pass the single-LDU voice gate.  LSM rows matched.
-    //Upstream values: SYNC_RECALIBRATE_MAX_BIT_ERRORS = 0, CLEAN_SYNC_LOOP_GAIN = 0.2f.
-    private static final int SYNC_RECALIBRATE_MAX_BIT_ERRORS = Integer.MAX_VALUE;
-    private static final float CLEAN_SYNC_LOOP_GAIN = 0.05f; //C4FMSymbolProcessor.SampleEqualizer.EQUALIZER_LOOP_GAIN
+    private static final int SYNC_RECALIBRATE_MAX_BIT_ERRORS = 0;
+    private static final float CLEAN_SYNC_LOOP_GAIN = 0.2f;
+    //Fork: upstream's #2899 recalibration/loop gain above is kept verbatim but disabled by default (pre-#2899 behaviour:
+    //recalibrate on any sync detection, default loop gain).  On this fork's C4FM corpus (weak-signal diversity on) it
+    //recovered less voice (p25-c4fm-l_03 Plaistow 9.18 -> 8.46 s, p25-c4fm-g_03 1.80 -> 0.90 s) for +0.00..+0.04
+    //quality score, and let a known-unrecoverable LDU of the weak unit (p25-c4fm-g_01) pass the single-LDU voice gate.
+    //LSM corpus rows were unchanged.  Enable with -Dp25.c4fm.upstreamSyncEqualizer=true to re-evaluate.
+    private static final boolean UPSTREAM_SYNC_EQUALIZER = Boolean.getBoolean("p25.c4fm.upstreamSyncEqualizer");
     private static final float SOFT_SYMBOL_QUADRANT_BOUNDARY = (float)(Math.PI / 2.0);
     private final int mPlusSymbolCount;
     private final int mMinusSymbolCount;
@@ -144,13 +144,13 @@ public class P25P1SymbolProcessorC4FM extends C4FMSymbolProcessor
     @Override
     public int getSyncRecalibrateMaxBitErrors()
     {
-        return SYNC_RECALIBRATE_MAX_BIT_ERRORS;
+        return UPSTREAM_SYNC_EQUALIZER ? SYNC_RECALIBRATE_MAX_BIT_ERRORS : super.getSyncRecalibrateMaxBitErrors();
     }
 
     @Override
     public float getCleanSyncLoopGain()
     {
-        return CLEAN_SYNC_LOOP_GAIN;
+        return UPSTREAM_SYNC_EQUALIZER ? CLEAN_SYNC_LOOP_GAIN : super.getCleanSyncLoopGain();
     }
 
     /**
