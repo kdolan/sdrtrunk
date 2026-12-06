@@ -269,10 +269,15 @@ public class P25P1DecoderC4FMDiversity extends P25P1DecoderC4FM
         return mMergingListener != null ? mMergingListener : super.getMessageListener();
     }
 
+    /**
+     * Configures the primary decoder and every track.  Overrides the two-argument form because the source event and the
+     * one-argument form both route through it (upstream #2832); overriding only the one-argument form left the tracks
+     * unconfigured on the live path.
+     */
     @Override
-    public void setSampleRate(double sampleRate)
+    public void setSampleRate(double sampleRate, boolean channelFiltered)
     {
-        super.setSampleRate(sampleRate);
+        super.setSampleRate(sampleRate, channelFiltered);
         mSampleRate = sampleRate;
         mHoldSamples = (long)(HOLD_SECONDS * sampleRate);
         mMatchSamples = (long)(MATCH_SECONDS * sampleRate);
