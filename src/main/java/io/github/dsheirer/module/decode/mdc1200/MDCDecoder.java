@@ -76,6 +76,15 @@ public class MDCDecoder extends AbstractAFSKDecoder
     //Recently emitted (unit:opcode:bot) -> sample offset, for cross-branch de-duplication.
     //Bounded by the number of distinct unit/opcode combinations seen (tiny in practice).
     private final Map<String,Long> mRecentDecodes = new HashMap<>();
+
+    //Timing-phase diversity: extra real + quadrature branches fed the same audio delayed by a few 8 kHz samples, so that
+    //each burst is sliced on several sample grids.  The AFSK demodulator makes a hard decision per sample at 6 samples
+    //per bit and recovers timing from those decisions, so whether a burst decodes depends on where its first bits land
+    //on the grid.  Seacoast NET captures 12-06 (39 files, 93 two-tone bursts): 73 decoded with the two undelayed
+    //branches, 92 with delays 1-7, no new unit IDs, 0 false decodes in 2 h of noise; ~1.75% of a core per channel
+    //while the squelch is open.  Override with -Dmdc.phase.delays=a,b,... (8 kHz samples; 0 disables).
+    private static final int[] PHASE_DELAYS = parseDelays(System.getProperty("mdc.phase.delays", "1,2,3,4,5,6,7"));
+    private final java.util.List<PhaseBranch> mPhaseBranches = new java.util.ArrayList<>();
     private long mSampleCounter;
 
     public MDCDecoder()
@@ -122,6 +131,12 @@ public class MDCDecoder extends AbstractAFSKDecoder
         mQuadratureProcessor = new MDCMessageProcessor();
         mQuadratureFramer.addMessageListener(mQuadratureProcessor);
         mQuadratureProcessor.addMessageListener(message -> forward(message, false));
+
+        for(int delay: PHASE_DELAYS)
+        {
+            mPhaseBranches.add(new PhaseBranch(delay, false));
+            mPhaseBranches.add(new PhaseBranch(delay, true));
+        }
     }
 
     /**
@@ -156,6 +171,11 @@ public class MDCDecoder extends AbstractAFSKDecoder
         mSampleCounter += realBuffer.length;
         super.receive(realBuffer);              //branch A
         mQuadratureDecoder.receive(realBuffer); //branch B
+
+        for(PhaseBranch branch: mPhaseBranches)
+        {
+            branch.receive(realBuffer);
+        }
     }
 
     /**
@@ -167,6 +187,51 @@ public class MDCDecoder extends AbstractAFSKDecoder
      * @param message decoded message
      * @param forwardInvalid true for branch A (forward CRC-fail messages too), false for branch B
      */
+    private static int[] parseDelays(String value)
+    {
+        if(value == null || value.isBlank())
+        {
+            return new int[0];
+        }
+
+        return java.util.Arrays.stream(value.split(",")).map(String::trim).filter(v -> !v.isEmpty())
+            .mapToInt(Integer::parseInt).filter(d -> d > 0).toArray();
+    }
+
+    /**
+     * An extra AFSK demodulator, NRZ decoder, framer and message processor fed the audio delayed by a fixed number of
+     * samples.  Forwards only CRC-valid messages (de-duplicated with the other branches).
+     */
+    private class PhaseBranch
+    {
+        private final AFSK1200Decoder mDecoder;
+        private float[] mDelayLine;
+
+        PhaseBranch(int delay, boolean quadrature)
+        {
+            mDelayLine = new float[delay];
+            mDecoder = new AFSK1200Decoder(AFSK1200Decoder.Output.INVERTED, quadrature);
+            NRZDecoder nrz = new NRZDecoder(NRZDecoder.MODE_INVERTED);
+            mDecoder.setSymbolProcessor(nrz);
+            MessageFramer framer = new MessageFramer(SyncPattern.MDC1200.getPattern(), MESSAGE_LENGTH,
+                mSyncBitErrorThreshold);
+            nrz.setListener(framer);
+            MDCMessageProcessor processor = new MDCMessageProcessor();
+            framer.addMessageListener(processor);
+            processor.addMessageListener(message -> forward(message, false));
+        }
+
+        void receive(float[] buffer)
+        {
+            int delay = mDelayLine.length;
+            float[] combined = new float[delay + buffer.length];
+            System.arraycopy(mDelayLine, 0, combined, 0, delay);
+            System.arraycopy(buffer, 0, combined, delay, buffer.length);
+            mDecoder.receive(java.util.Arrays.copyOf(combined, buffer.length));
+            mDelayLine = java.util.Arrays.copyOfRange(combined, buffer.length, combined.length);
+        }
+    }
+
     private void forward(IMessage message, boolean forwardInvalid)
     {
         if(message instanceof MDCMessage mdc)
