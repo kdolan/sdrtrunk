@@ -117,6 +117,9 @@ public class StorageRetention
             protectedPaths.add(directories.getDirectoryConfiguration());
             protectedPaths.add(directories.getDirectoryPlaylist());
             protectedPaths.add(directories.getDirectoryJmbe());
+            protectedPaths.add(directories.getDirectoryDatabase()); //Holds the playlists
+            protectedPaths.add(directories.getDirectoryDatabaseBackup());
+            protectedPaths.add(directories.getDirectorySurveys());
 
             for(Path folder: List.of(directories.getDirectoryRecording(), directories.getDirectoryEventLog(),
                 directories.getDirectoryApplicationLog()))

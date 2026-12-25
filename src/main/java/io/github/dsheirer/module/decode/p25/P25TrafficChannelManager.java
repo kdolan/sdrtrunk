@@ -57,6 +57,7 @@ import io.github.dsheirer.module.decode.p25.identifier.channel.APCO25ExplicitCha
 import io.github.dsheirer.module.decode.p25.identifier.channel.P25Channel;
 import io.github.dsheirer.module.decode.p25.identifier.channel.P25P2Channel;
 import io.github.dsheirer.module.decode.p25.identifier.channel.P25P2ExplicitChannel;
+import io.github.dsheirer.module.decode.p25.hvd.DecodeConfigP25HVD;
 import io.github.dsheirer.module.decode.p25.phase1.DecodeConfigP25Phase1;
 import io.github.dsheirer.module.decode.p25.phase1.message.IFrequencyBand;
 import io.github.dsheirer.module.decode.p25.phase1.message.P25P1Message;
@@ -119,6 +120,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
 
     private Queue<Channel> mAvailablePhase1TrafficChannelQueue = new LinkedTransferQueue<>();
     private Queue<Channel> mAvailablePhase2TrafficChannelQueue = new LinkedTransferQueue<>();
+    private DecodeConfigP25Phase1 mPhase1PoolConfig;
     private List<Channel> mManagedPhase1TrafficChannels;
     private List<Channel> mManagedPhase2TrafficChannels;
     private Map<Long,Channel> mAllocatedTrafficChannelMap = new HashMap<>();
@@ -248,6 +250,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                 for(int x = 0; x < trafficChannelPoolSize; x++)
                 {
                     Channel trafficChannel = new Channel("T-" + mParentChannel.getName(), ChannelType.TRAFFIC);
+                    trafficChannel.setParentChannel(mParentChannel);
                     trafficChannel.setAliasListName(mParentChannel.getAliasListName());
                     trafficChannel.setSystem(mParentChannel.getSystem());
                     trafficChannel.setSite(mParentChannel.getSite());
@@ -258,6 +261,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                 }
             }
 
+            mPhase1PoolConfig = decodeConfigP25Phase1;
             mAvailablePhase1TrafficChannelQueue.addAll(trafficChannelList);
             mManagedPhase1TrafficChannels = Collections.unmodifiableList(trafficChannelList);
         }
@@ -279,6 +283,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                 for(int x = 0; x < trafficChannelPoolSize; x++)
                 {
                     Channel trafficChannel = new Channel("T-" + mParentChannel.getName(), ChannelType.TRAFFIC);
+                    trafficChannel.setParentChannel(mParentChannel);
                     trafficChannel.setAliasListName(mParentChannel.getAliasListName());
                     trafficChannel.setSystem(mParentChannel.getSystem());
                     trafficChannel.setSite(mParentChannel.getSite());
@@ -302,7 +307,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
         if(mDecodeEventListener != null)
         {
             if(decodeEvent.getEventType() == DecodeEventType.DATA_CALL &&
-                    mDuplicateDetector.isDuplicate(decodeEvent, System.currentTimeMillis()))
+                    mDuplicateDetector.isDuplicate(decodeEvent))
             {
                 return;
             }
@@ -1225,6 +1230,47 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
     }
 
     /**
+     * Follow the entire HVD carrier. The TDMA band plan supplies the frequency only. A normal
+     * Phase 2 voice grant would select the wrong decoder and only two timeslots.
+     */
+    public void processHVDChannelAnnouncement(APCO25Channel channel, long timestamp)
+    {
+        long frequency = channel.getDownlinkFrequency();
+        if(mIgnoreDataCalls || frequency <= 0 || !mParentChannel.isStandardChannel())
+        {
+            return;
+        }
+
+        mLock.lock();
+        try
+        {
+            if(frequency != getCurrentControlFrequency() && !mAllocatedTrafficChannelMap.containsKey(frequency))
+            {
+                Channel trafficChannel = mAvailablePhase1TrafficChannelQueue.poll();
+                if(trafficChannel != null)
+                {
+                    trafficChannel.setDecodeConfiguration(new DecodeConfigP25HVD());
+                    requestTrafficChannelStart(trafficChannel, channel, new IdentifierCollection(), timestamp);
+                }
+            }
+        }
+        finally
+        {
+            mLock.unlock();
+        }
+    }
+
+    /** Restore the shared pool configuration on stop, rejection, or a failed start. */
+    private void releasePhase1Channel(Channel channel)
+    {
+        if(channel.getDecodeConfiguration() instanceof DecodeConfigP25HVD)
+        {
+            channel.setDecodeConfiguration(mPhase1PoolConfig);
+        }
+        mAvailablePhase1TrafficChannelQueue.add(channel);
+    }
+
+    /**
      * Sends a channel start request to the ChannelProcessingManager.
      *
      * Note: this method is not thread safe and the calling method must protect access using mLock.
@@ -1265,7 +1311,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
             //Return the channel to the traffic channel pool since we didn't start it.
             if(mManagedPhase1TrafficChannels.contains(trafficChannel))
             {
-                mAvailablePhase1TrafficChannelQueue.add(trafficChannel);
+                releasePhase1Channel(trafficChannel);
             }
             else if(mManagedPhase2TrafficChannels.contains(trafficChannel))
             {
@@ -1727,7 +1773,6 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
             case TDMA_22_UNIT_TO_UNIT_VOICE_CHANNEL_USER_EXTENDED:
             case PHASE1_44_UNIT_TO_UNIT_VOICE_SERVICE_CHANNEL_GRANT_ABBREVIATED:
             case PHASE1_46_UNIT_TO_UNIT_VOICE_CHANNEL_GRANT_UPDATE_ABBREVIATED:
-            case PHASE1_48_TELEPHONE_INTERCONNECT_VOICE_CHANNEL_GRANT_IMPLICIT:
             case PHASE1_C4_UNIT_TO_UNIT_VOICE_SERVICE_CHANNEL_GRANT_EXTENDED_VCH:
             case PHASE1_C6_UNIT_TO_UNIT_VOICE_CHANNEL_GRANT_UPDATE_EXTENDED_VCH:
             case PHASE1_CF_UNIT_TO_UNIT_VOICE_SERVICE_CHANNEL_GRANT_EXTENDED_LCCH:
@@ -1735,7 +1780,10 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                 break;
 
             case TDMA_03_TELEPHONE_INTERCONNECT_VOICE_CHANNEL_USER:
+            case PHASE1_48_TELEPHONE_INTERCONNECT_VOICE_CHANNEL_GRANT_IMPLICIT:
+            case PHASE1_49_TELEPHONE_INTERCONNECT_VOICE_CHANNEL_GRANT_UPDATE_IMPLICIT:
             case PHASE1_C8_TELEPHONE_INTERCONNECT_VOICE_CHANNEL_GRANT_EXPLICIT:
+            case PHASE1_C9_TELEPHONE_INTERCONNECT_VOICE_CHANNEL_GRANT_UPDATE_EXPLICIT:
                 type = encrypted ? DecodeEventType.CALL_INTERCONNECT_ENCRYPTED : DecodeEventType.CALL_INTERCONNECT;
                 break;
 
@@ -1992,7 +2040,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                                     .ifPresent(frequency -> {
                                         mAllocatedTrafficChannelMap.remove(frequency);
                                         removeTracker(frequency, P25P1Message.TIMESLOT_1);
-                                        mAvailablePhase1TrafficChannelQueue.add(channel);
+                                        releasePhase1Channel(channel);
                                     });
                             break;
                         case NOTIFICATION_PROCESSING_START_REJECTED:
@@ -2002,7 +2050,13 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
                                     .findFirst()
                                     .ifPresent(rejectedFrequency -> {
                                         mAllocatedTrafficChannelMap.remove(rejectedFrequency);
-                                        mAvailablePhase1TrafficChannelQueue.add(channel);
+                                        boolean hvd = channel.getDecodeConfiguration() instanceof DecodeConfigP25HVD;
+                                        releasePhase1Channel(channel);
+                                        if(hvd)
+                                        {
+                                            //HVD announcements have no voice grant tracker to update.
+                                            return;
+                                        }
 
                                         //Leave the event in the map so that it doesn't get recreated.  The channel
                                         //processing manager set the 'tuner not available' in the details already

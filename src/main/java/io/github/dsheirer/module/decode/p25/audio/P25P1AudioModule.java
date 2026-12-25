@@ -23,10 +23,13 @@ import io.github.dsheirer.audio.codec.mbe.ImbeAudioModule;
 import io.github.dsheirer.audio.squelch.SquelchState;
 import io.github.dsheirer.audio.squelch.SquelchStateEvent;
 import io.github.dsheirer.dsp.gain.SoftLimitedGain;
+import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.module.decode.config.AccessCodeFilter;
 import io.github.dsheirer.module.decode.p25.phase1.P25P1NacGate;
+import io.github.dsheirer.module.decode.p25.phase1.P25P1DataUnitID;
 import io.github.dsheirer.module.decode.p25.phase1.message.P25P1Message;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.LinkControlWord;
 import io.github.dsheirer.module.decode.p25.phase1.message.hdu.HDUMessage;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.IMBEFrameDiagnostic;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
@@ -95,6 +98,13 @@ public class P25P1AudioModule extends ImbeAudioModule
     private final LDUVoiceQuality mVoiceQuality = new LDUVoiceQuality();
     private boolean mCodecResetPending = false;
     private int mPendingSilenceFrames = 0;
+
+    // Talking radio of the current transmission, to detect a talker change when a terminator is missed
+    private Object mTalker;
+
+    // The previous transmission on this channel was encrypted: until this one's state is known, don't assume that it's
+    // unencrypted (Fix C), and accept its first valid encrypted LDU2 (Fix B)
+    private boolean mPreviousTransmissionEncrypted = false;
     private static final int MAX_HELD_SILENCE_FRAMES = 25; //0.5 seconds
 
     private SquelchStateListener mSquelchStateListener = new SquelchStateListener();
@@ -190,6 +200,8 @@ public class P25P1AudioModule extends ImbeAudioModule
     @Override
     public void reset()
     {
+        endTransmission();
+        mPreviousTransmissionEncrypted = false;
         getIdentifierCollection().clear();
         mNacGate.reset();
     }
@@ -206,6 +218,11 @@ public class P25P1AudioModule extends ImbeAudioModule
      * LDU2 message is received and the encryption state can be determined. Both the LDU1 and the LDU2 message are
      * then processed for audio if the call is unencrypted.
      *
+     * An encrypted transmission's state ends with it: at a terminator (TDU or TDULC), at an LDU1 from a different talking
+     * radio, or at the next valid HDU, so that a clear talker after an encrypted one is heard.  A clear transmission's
+     * state stays until the squelch closes, so that a false terminator (common on simulcast CQPSK) or a missed encryption
+     * sync doesn't interrupt a clear call's audio.
+     *
      * When ignoreEncryptionState is enabled, audio processing begins immediately without waiting for encryption
      * state verification, assuming all calls are unencrypted.
      */
@@ -219,6 +236,11 @@ public class P25P1AudioModule extends ImbeAudioModule
 
         if(hasAudioCodec())
         {
+            if(!mIgnoreEncryptionState)
+            {
+                updateTransmission(message);
+            }
+
             if(mEncryptedCallStateEstablished || mIgnoreEncryptionState)
             {
                 if(message instanceof LDUMessage ldu)
@@ -235,6 +257,14 @@ public class P25P1AudioModule extends ImbeAudioModule
                         if(ldu2.getEncryptionSyncParameters().isEncryptedAudio())
                         {
                             mConsecutiveEncryptedLDU2++;
+
+                            // The transmission's HDU was missed: stop decoding the encrypted voice as audio
+                            if(!mIgnoreEncryptionState && !mEncryptedCall &&
+                                mConsecutiveEncryptedLDU2 >= ENCRYPTION_CONFIRMATION_THRESHOLD)
+                            {
+                                closeAudioSegment();
+                                mEncryptedCall = true;
+                            }
                         }
                         else
                         {
@@ -258,6 +288,7 @@ public class P25P1AudioModule extends ImbeAudioModule
                 {
                     mEncryptedCallStateEstablished = true;
                     mEncryptedCall = hdu.getHeaderData().isEncryptedAudio();
+                    mPreviousTransmissionEncrypted = false;
                     if(P25PipelineDiagnostics.isEnabled())
                     {
                         P25PipelineDiagnostics.log("AUDIO", "AUDIO_MOD", "HDU_ENCRYPT_SET",
@@ -268,7 +299,7 @@ public class P25P1AudioModule extends ImbeAudioModule
                 {
                     // Fix C: LDU caching fallback — if too many LDUs cached without ESP resolution,
                     // assume unencrypted and flush cache (disabled when MAX is 0)
-                    if(MAX_CACHED_LDU_BEFORE_ASSUME_UNENCRYPTED > 0 &&
+                    if(MAX_CACHED_LDU_BEFORE_ASSUME_UNENCRYPTED > 0 && !mPreviousTransmissionEncrypted &&
                        mCachedLDUMessages.size() >= MAX_CACHED_LDU_BEFORE_ASSUME_UNENCRYPTED)
                     {
                         mEncryptedCallStateEstablished = true;
@@ -297,7 +328,8 @@ public class P25P1AudioModule extends ImbeAudioModule
                         if(encrypted)
                         {
                             mConsecutiveEncryptedLDU2++;
-                            if(mConsecutiveEncryptedLDU2 >= ENCRYPTION_CONFIRMATION_THRESHOLD)
+                            if(mPreviousTransmissionEncrypted ||
+                                mConsecutiveEncryptedLDU2 >= ENCRYPTION_CONFIRMATION_THRESHOLD)
                             {
                                 mEncryptedCallStateEstablished = true;
                                 mEncryptedCall = true;
@@ -308,6 +340,7 @@ public class P25P1AudioModule extends ImbeAudioModule
                             mConsecutiveEncryptedLDU2 = 0;
                             mEncryptedCallStateEstablished = true;
                             mEncryptedCall = false;
+                            mPreviousTransmissionEncrypted = false;
                         }
                     }
 
@@ -325,7 +358,7 @@ public class P25P1AudioModule extends ImbeAudioModule
                     {
                         // Fix C: Check cache size before adding (disabled when MAX is 0)
                         mCachedLDUMessages.add(ldu2);
-                        if(MAX_CACHED_LDU_BEFORE_ASSUME_UNENCRYPTED > 0 &&
+                        if(MAX_CACHED_LDU_BEFORE_ASSUME_UNENCRYPTED > 0 && !mPreviousTransmissionEncrypted &&
                            mCachedLDUMessages.size() >= MAX_CACHED_LDU_BEFORE_ASSUME_UNENCRYPTED)
                         {
                             mEncryptedCallStateEstablished = true;
@@ -340,6 +373,62 @@ public class P25P1AudioModule extends ImbeAudioModule
                 }
             }
         }
+    }
+
+    /**
+     * Ends an encrypted transmission's state at its terminator, at a different talking radio or at the next transmission's
+     * HDU, and applies the encryption state of a valid HDU that arrives while the state is already established (the
+     * previous transmission's terminator was missed, or didn't squelch).
+     */
+    private void updateTransmission(IMessage message)
+    {
+        if(message instanceof HDUMessage hdu)
+        {
+            if(hdu.isValid() && mEncryptedCallStateEstablished &&
+                hdu.getHeaderData().isEncryptedAudio() != mEncryptedCall)
+            {
+                endTransmission();
+                mPreviousTransmissionEncrypted = false;
+                mEncryptedCallStateEstablished = true;
+                mEncryptedCall = hdu.getHeaderData().isEncryptedAudio();
+            }
+        }
+        else if(message instanceof LDU1Message ldu1)
+        {
+            LinkControlWord lcw = ldu1.isDuidCorrected() ? null : ldu1.getLinkControlWord();
+            Identifier radio = lcw != null ? lcw.getChannelUserRadio() : null;
+
+            if(radio != null)
+            {
+                if(mEncryptedCall && mTalker != null && !mTalker.equals(radio.getValue()))
+                {
+                    endTransmission();
+                }
+
+                mTalker = radio.getValue();
+            }
+        }
+        else if(mEncryptedCall && message instanceof P25P1Message p1 &&
+            (p1.getDUID() == P25P1DataUnitID.TERMINATOR_DATA_UNIT ||
+             p1.getDUID() == P25P1DataUnitID.TERMINATOR_DATA_UNIT_LINK_CONTROL))
+        {
+            endTransmission();
+        }
+    }
+
+    /**
+     * Ends the current transmission: closes the audio segment and resets the encryption state for the next one.
+     */
+    private void endTransmission()
+    {
+        closeAudioSegment();
+        mPreviousTransmissionEncrypted = mEncryptedCall;
+        mEncryptedCallStateEstablished = mIgnoreEncryptionState;
+        mEncryptedCall = false;
+        mConsecutiveEncryptedLDU2 = 0;
+        mTalker = null;
+        mCachedLDUMessages.clear();
+        resetFrameValidation();
     }
 
     /**
@@ -674,6 +763,8 @@ public class P25P1AudioModule extends ImbeAudioModule
                     mEncryptedCall = false;
                 }
                 mConsecutiveEncryptedLDU2 = 0;
+                mPreviousTransmissionEncrypted = false;
+                mTalker = null;
                 mCachedLDUMessages.clear();
                 resetFrameValidation();
             }

@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
 import io.github.dsheirer.module.decode.DecoderType;
+import io.github.dsheirer.module.decode.config.StringEnum;
 import io.github.dsheirer.module.decode.config.AccessCodeFilter;
 import java.util.List;
 import io.github.dsheirer.source.tuner.channel.ChannelSpecification;
@@ -143,6 +144,7 @@ public class DecodeConfigP25Phase1 extends DecodeConfigP25
      * while resolving to the best-matching enum for runtime use.
      */
     @JsonSetter("modulation")
+    @StringEnum(Modulation.class)
     public void setModulationString(String value)
     {
         mModulationRaw = value;

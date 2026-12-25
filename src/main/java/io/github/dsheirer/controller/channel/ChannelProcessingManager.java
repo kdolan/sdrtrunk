@@ -39,6 +39,7 @@ import io.github.dsheirer.module.Module;
 import io.github.dsheirer.module.ProcessingChain;
 import io.github.dsheirer.module.decode.DecoderFactory;
 import io.github.dsheirer.module.decode.event.IDecodeEvent;
+import io.github.dsheirer.module.decode.p25.hvd.DecodeConfigP25HVD;
 import io.github.dsheirer.module.log.EventLogManager;
 import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.record.RecorderFactory;
@@ -51,7 +52,7 @@ import io.github.dsheirer.source.config.SourceConfigTuner;
 import io.github.dsheirer.source.config.SourceConfigTunerMultipleFrequency;
 import io.github.dsheirer.source.tuner.channel.MultiFrequencyTunerChannelSource;
 import io.github.dsheirer.source.tuner.channel.TunerChannelSource;
-import io.github.dsheirer.source.tuner.manager.TunerManager;
+import io.github.dsheirer.source.tuner.manager.ChannelSourceProvider;
 import io.github.dsheirer.source.tuner.manager.TunerReconnectedNotification;
 import io.github.dsheirer.util.ThreadPool;
 import java.awt.GraphicsEnvironment;
@@ -80,6 +81,8 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     private static final String DIVIDER = "-------------------------------------------------------------------------\n";
     private final static Logger mLog = LoggerFactory.getLogger(ChannelProcessingManager.class);
     private static final String TUNER_UNAVAILABLE_DESCRIPTION = "TUNER UNAVAILABLE";
+    private static final String TRAFFIC_NOT_ALLOWED_DESCRIPTION = "TRAFFIC CHANNELS NOT FOLLOWED";
+    private volatile boolean mTrafficChannelsAllowed = true;
     private Map<Channel,ProcessingChain> mProcessingChainsMap = new ConcurrentHashMap<>();
     private Lock mLock = new ReentrantLock();
 
@@ -91,7 +94,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     private ChannelMapModel mChannelMapModel;
     private ChannelMetadataModel mChannelMetadataModel;
     private EventLogManager mEventLogManager;
-    private TunerManager mTunerManager;
+    private ChannelSourceProvider mTunerManager;
     private AliasModel mAliasModel;
     private Settings mSettings;
     private List<Long> mLoggedFrequencies = new ArrayList<>();
@@ -111,7 +114,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
      * @param settings for user defined behavior and settings
      */
     public ChannelProcessingManager(ChannelMapModel channelMapModel, EventLogManager eventLogManager,
-                                    TunerManager tunerManager, AliasModel aliasModel, Settings settings)
+                                    ChannelSourceProvider tunerManager, AliasModel aliasModel, Settings settings)
     {
         mChannelMapModel = channelMapModel;
         mEventLogManager = eventLogManager;
@@ -335,6 +338,15 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     }
 
     /**
+     * Sets if the trunking decoders may start traffic channels.  When not, each traffic channel request is rejected,
+     * e.g. for a survey that finds the traffic channels itself.
+     */
+    public void setTrafficChannelsAllowed(boolean allowed)
+    {
+        mTrafficChannelsAllowed = allowed;
+    }
+
+    /**
      * Starts the specified channel.
      * @param channel to start
      * @throws ChannelException if the channel can't be started
@@ -483,6 +495,13 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
             return;
         }
 
+        if(!mTrafficChannelsAllowed && channel.isTrafficChannel())
+        {
+            mChannelEventBroadcaster.broadcast(new ChannelEvent(channel,
+                ChannelEvent.Event.NOTIFICATION_PROCESSING_START_REJECTED, TRAFFIC_NOT_ALLOWED_DESCRIPTION));
+            throw new ChannelException("Traffic channels aren't allowed");
+        }
+
         //Ensure that we can get a source before we construct a new processing chain
         Source source = null;
 
@@ -584,7 +603,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
         }
 
         //Setup event logging
-        List<Module> loggers = mEventLogManager.getLoggers(channel);
+        List<Module> loggers = mEventLogManager != null ? mEventLogManager.getLoggers(channel) : List.of();
 
         if(!loggers.isEmpty())
         {
@@ -600,9 +619,14 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
         //Inject the channel identifier for traffic channels and preload user identifiers
         if(channel.isTrafficChannel())
         {
+            //The band plan can describe two TDMA timeslots for an HVD channel, but it's decoded as a single timeslot 0.
+            boolean singleTimeslot = channel.getDecodeConfiguration() instanceof DecodeConfigP25HVD;
+
             if(request.hasChannelDescriptor() && request.hasIdentifierCollection())
             {
-                for(int timeslot = 0; timeslot < request.getChannelDescriptor().getTimeslotCount(); timeslot++)
+                int timeslotCount = singleTimeslot ? 1 : request.getChannelDescriptor().getTimeslotCount();
+
+                for(int timeslot = 0; timeslot < timeslotCount; timeslot++)
                 {
                     DecoderLogicalChannelNameIdentifier identifier =
                         DecoderLogicalChannelNameIdentifier.create(request.getChannelDescriptor().toString(),
@@ -625,7 +649,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
 
             for(Identifier userIdentifier : request.getIdentifierCollection().getIdentifiers(IdentifierClass.USER))
             {
-                if(request.getChannelDescriptor().getTimeslotCount() > 1)
+                if(!singleTimeslot && request.getChannelDescriptor().getTimeslotCount() > 1)
                 {
                     //Only broadcast an identifier update for the timeslot specified in the originating collection
                     IdentifierUpdateNotification notification = new IdentifierUpdateNotification(userIdentifier,

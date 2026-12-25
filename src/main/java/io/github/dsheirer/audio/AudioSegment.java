@@ -36,10 +36,13 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.IntegerProperty;
 import javafx.beans.property.SimpleBooleanProperty;
@@ -67,6 +70,8 @@ import org.slf4j.LoggerFactory;
 public class AudioSegment implements Listener<IdentifierUpdateNotification>
 {
     private final static Logger mLog = LoggerFactory.getLogger(AudioSegment.class);
+    private static final AtomicLong ID_GENERATOR = new AtomicLong();
+    private final long mId = ID_GENERATOR.incrementAndGet();
     private BooleanProperty mComplete = new SimpleBooleanProperty(false);
     private BooleanProperty mDuplicate = new SimpleBooleanProperty(false);
     private BooleanProperty mEncrypted = new SimpleBooleanProperty(false);
@@ -96,6 +101,15 @@ public class AudioSegment implements Listener<IdentifierUpdateNotification>
         mAliasList = aliasList;
         mTimeslot = timeslot;
         mIdentifierCollection.setTimeslot(timeslot);
+    }
+
+    /**
+     * Unique identifier of this audio segment for the current application session.  The call manager uses it as the
+     * call key, which links a call that is playing on an audio channel to the call in the Calls tab.
+     */
+    public long getId()
+    {
+        return mId;
     }
 
     /**
@@ -203,15 +217,61 @@ public class AudioSegment implements Listener<IdentifierUpdateNotification>
     }
 
     /**
-     * Property to signal that this audio segment should be recorded.  This property can either be set by the producer
-     * of the audio segment, or it can be flipped to true by any aliases that are added to this segment that require
-     * audio associated with the identifier to be recorded.
+     * Aliases of the identifiers currently resident in this segment that stream to the broadcast channel, each with
+     * the identifier that it matched, in identifier order.  Like getBroadcastChannels(), this is evaluated against the
+     * current identifiers.
+     */
+    public Map<Alias,Identifier> getBroadcastChannelAliases(BroadcastChannel broadcastChannel)
+    {
+        Map<Alias,Identifier> aliases = new LinkedHashMap<>();
+
+        if(mAliasList != null)
+        {
+            for(Identifier identifier: mIdentifierCollection.getIdentifiers())
+            {
+                for(Alias alias: mAliasList.getAliases(identifier))
+                {
+                    if(alias != null && alias.isStreamable() && alias.getBroadcastChannels().contains(broadcastChannel))
+                    {
+                        aliases.putIfAbsent(alias, identifier);
+                    }
+                }
+            }
+        }
+
+        return aliases;
+    }
+
+    /**
+     * Indicates if this segment has audio streaming broadcast channels from its current identifiers.
+     */
+    public boolean hasBroadcastChannels()
+    {
+        return !getBroadcastChannels().isEmpty();
+    }
+
+    /**
+     * Property set by the producer of the audio segment to force recording regardless of aliases.  Alias record
+     * settings are not accumulated here; use isRecordAudio() to test whether the segment should be recorded.
      *
      * @return
      */
     public BooleanProperty recordAudioProperty()
     {
         return mRecordAudio;
+    }
+
+    /**
+     * Indicates if this audio segment should be recorded, either because the producer requested it or because an
+     * alias of an identifier currently resident in this segment is recordable.
+     *
+     * Like getBroadcastChannels(), this is evaluated against the current identifiers rather than accumulated across
+     * the segment's life-cycle, so a recordable talkgroup whose TO identifier was replaced does not cause the call
+     * on the current talkgroup to be recorded.
+     */
+    public boolean isRecordAudio()
+    {
+        return mRecordAudio.get() || (mAliasList != null && mAliasList.isRecordable(mIdentifierCollection));
     }
 
     /**
@@ -470,7 +530,7 @@ public class AudioSegment implements Listener<IdentifierUpdateNotification>
     }
 
     /**
-     * Adds the identifier to this audio segment and updates record, priority and streaming properties.
+     * Adds the identifier to this audio segment and updates the encrypted and priority properties.
      *
      * Note: identifiers pass to this method must be checked for timeslot match.
      */
@@ -512,11 +572,6 @@ public class AudioSegment implements Listener<IdentifierUpdateNotification>
 
         for(Alias alias: aliases)
         {
-            if(alias.isRecordable())
-            {
-                mRecordAudio.set(true);
-            }
-
             //Only assign a playback priority if it is lower priority than the current setting.
             int playbackPriority = alias.getPlaybackPriority();
 
@@ -586,7 +641,7 @@ public class AudioSegment implements Listener<IdentifierUpdateNotification>
         sb.append("Audio Segment\n      Timeslot:").append(getTimeslot()).append("\n");
         sb.append("    Start Time:").append(new Date(getStartTimestamp()));
         sb.append("        Linked:").append(isLinked()).append("\n");
-        sb.append("    Recordable:").append(recordAudioProperty().get()).append("\n");
+        sb.append("    Recordable:").append(isRecordAudio()).append("\n");
         sb.append("Do Not Monitor:").append(isDoNotMonitor()).append("\n");
         sb.append("     Stream To:").append(getBroadcastChannels()).append("\n");
         sb.append("   Identifiers:\n").append(getIdentifierCollection()).append("\n");

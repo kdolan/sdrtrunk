@@ -24,6 +24,8 @@ import com.google.common.eventbus.Subscribe;
 import impl.org.controlsfx.autocompletion.AutoCompletionTextFieldBinding;
 import impl.org.controlsfx.autocompletion.SuggestionProvider;
 import io.github.dsheirer.alias.Alias;
+import io.github.dsheirer.gui.playlist.ExternalChangeGuard;
+import io.github.dsheirer.web.playlist.PlaylistConfig;
 import io.github.dsheirer.alias.AliasFactory;
 import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.alias.action.AliasAction;
@@ -38,6 +40,7 @@ import io.github.dsheirer.alias.id.INXDNTypeDRange;
 import io.github.dsheirer.alias.id.ITetraNetworkAlias;
 import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
 import io.github.dsheirer.alias.id.dcs.Dcs;
+import io.github.dsheirer.alias.id.callsign.Callsign;
 import io.github.dsheirer.alias.id.esn.Esn;
 import io.github.dsheirer.alias.id.lojack.LoJackFunctionAndID;
 import io.github.dsheirer.alias.id.radio.NXDNTypeDRadio;
@@ -50,6 +53,7 @@ import io.github.dsheirer.alias.id.radio.RadioRange;
 import io.github.dsheirer.alias.id.radio.TetraRadio;
 import io.github.dsheirer.alias.id.status.UnitStatusID;
 import io.github.dsheirer.alias.id.status.UserStatusID;
+import io.github.dsheirer.alias.id.talkgroup.DMRTimeslotTalkgroup;
 import io.github.dsheirer.alias.id.talkgroup.NXDNTypeDTalkgroup;
 import io.github.dsheirer.alias.id.talkgroup.NXDNTypeDTalkgroupRange;
 import io.github.dsheirer.alias.id.talkgroup.P25FullyQualifiedTalkgroup;
@@ -136,6 +140,23 @@ public class AliasItemEditor extends Editor<Alias>
     private static final Logger mLog = LoggerFactory.getLogger(AliasItemEditor.class);
 
     private PlaylistManager mPlaylistManager;
+    private final ExternalChangeGuard<Alias> mExternalChangeGuard =
+        new ExternalChangeGuard<>(this, PlaylistConfig::version, "alias");
+    private final ListChangeListener<Alias> mAliasChangeListener = change -> {
+        while(change.next())
+        {
+            if(change.wasUpdated() && getItem() != null)
+            {
+                for(int x = change.getFrom(); x < change.getTo(); x++)
+                {
+                    if(change.getList().get(x) == getItem())
+                    {
+                        mExternalChangeGuard.changed(getItem());
+                    }
+                }
+            }
+        }
+    };
     private Settings mSettings;
     private EditorModificationListener mEditorModificationListener = new EditorModificationListener();
     private IdentifierEditorModificationListener mIdentifierEditorModificationListener = new IdentifierEditorModificationListener();
@@ -193,6 +214,9 @@ public class AliasItemEditor extends Editor<Alias>
             .addListener((ListChangeListener<ConfiguredBroadcast>)c -> updateStreamViews());
 
         MyEventBus.getGlobalEventBus().register(this);
+
+        //Notice changes to the edited alias made elsewhere, for example through the web API
+        mPlaylistManager.getAliasModel().aliasList().addListener(mAliasChangeListener);
 
         setMaxWidth(Double.MAX_VALUE);
 
@@ -343,10 +367,19 @@ public class AliasItemEditor extends Editor<Alias>
         updateDoNotFollowControls();
         mLoadingItem = false;
         modifiedProperty().set(false);
+        mExternalChangeGuard.loaded(alias);
     }
 
     @Override
     public void save()
+    {
+        mExternalChangeGuard.save(this::saveChanges);
+    }
+
+    /**
+     * Copies the editor values to the alias.
+     */
+    private void saveChanges()
     {
         if(modifiedProperty().get())
         {
@@ -451,6 +484,7 @@ public class AliasItemEditor extends Editor<Alias>
     public void dispose()
     {
         MyEventBus.getGlobalEventBus().unregister(this);
+        mPlaylistManager.getAliasModel().aliasList().removeListener(mAliasChangeListener);
     }
 
     /**
@@ -762,9 +796,20 @@ public class AliasItemEditor extends Editor<Alias>
             Menu dmrMenu = new ProtocolMenu(Protocol.DMR);
             dmrMenu.getItems().add(new AddTalkgroupItem(Protocol.DMR));
             dmrMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.DMR));
+            dmrMenu.getItems().add(new AddDMRTimeslotTalkgroupItem());
             dmrMenu.getItems().add(new AddRadioIdItem(Protocol.DMR));
             dmrMenu.getItems().add(new AddRadioIdRangeItem(Protocol.DMR));
             dmrMenu.getItems().add(new AddTonesItem("AMBE Audio Tones"));
+
+            Menu dpmrMenu = new ProtocolMenu(Protocol.DPMR);
+            dpmrMenu.getItems().add(new AddTalkgroupItem(Protocol.DPMR, "Called Party"));
+            dpmrMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.DPMR, "Called Party Range"));
+            dpmrMenu.getItems().add(new AddRadioIdItem(Protocol.DPMR));
+            dpmrMenu.getItems().add(new AddRadioIdRangeItem(Protocol.DPMR));
+            dpmrMenu.getItems().add(new AddTonesItem("AMBE Audio Tones"));
+
+            Menu dstarMenu = new ProtocolMenu(Protocol.DSTAR);
+            dstarMenu.getItems().add(new AddCallsignItem());
 
             Menu edacsMenu = new ProtocolMenu(Protocol.EDACS);
             edacsMenu.getItems().add(new AddTalkgroupItem(Protocol.EDACS));
@@ -783,6 +828,9 @@ public class AliasItemEditor extends Editor<Alias>
             Menu ltrMenu = new ProtocolMenu(Protocol.LTR);
             ltrMenu.getItems().add(new AddTalkgroupItem(Protocol.LTR));
             ltrMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.LTR));
+
+            Menu m17Menu = new ProtocolMenu(Protocol.M17);
+            m17Menu.getItems().add(new AddCallsignItem());
 
             Menu mdcMenu = new ProtocolMenu(Protocol.MDC1200);
             mdcMenu.getItems().add(new AddRadioIdItem(Protocol.MDC1200));
@@ -816,6 +864,12 @@ public class AliasItemEditor extends Editor<Alias>
             nxdnMenu.getItems().add(new SeparatorMenuItem());
             nxdnMenu.getItems().add(new AddTonesItem("AMBE Audio Tones"));
 
+            Menu openSkyMenu = new ProtocolMenu(Protocol.OPENSKY);
+            openSkyMenu.getItems().add(new AddTalkgroupItem(Protocol.OPENSKY));
+            openSkyMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.OPENSKY));
+            openSkyMenu.getItems().add(new AddRadioIdItem(Protocol.OPENSKY));
+            openSkyMenu.getItems().add(new AddRadioIdRangeItem(Protocol.OPENSKY));
+
             Menu passportMenu = new ProtocolMenu(Protocol.PASSPORT);
             passportMenu.getItems().add(new AddTalkgroupItem(Protocol.PASSPORT));
             passportMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.PASSPORT));
@@ -837,12 +891,23 @@ public class AliasItemEditor extends Editor<Alias>
             tetraMenu.getItems().add(new AddRadioIdRangeItem(Protocol.TETRA));
             tetraMenu.getItems().add(new AddTetraIdentifierItem("TETRA Radio ID (MCC/MNC)", TetraRadio::new));
 
+            Menu tetrapolMenu = new ProtocolMenu(Protocol.TETRAPOL);
+            tetrapolMenu.getItems().add(new AddTalkgroupItem(Protocol.TETRAPOL, "Group ID"));
+            tetrapolMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.TETRAPOL, "Group ID Range"));
+            tetrapolMenu.getItems().add(new AddRadioIdItem(Protocol.TETRAPOL));
+            tetrapolMenu.getItems().add(new AddRadioIdRangeItem(Protocol.TETRAPOL));
+
+            Menu ysfMenu = new ProtocolMenu(Protocol.YSF);
+            ysfMenu.getItems().add(new AddTalkgroupItem(Protocol.YSF, "Digital Group ID (DG-ID)"));
+            ysfMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.YSF, "Digital Group ID (DG-ID) Range"));
+            ysfMenu.getItems().add(new AddCallsignItem());
+
             Menu lojackMenu = new ProtocolMenu(Protocol.LOJACK);
             lojackMenu.getItems().add(new AddLojackItem());
 
-            mAddIdentifierButton.getItems().addAll(amMenu, p25Menu, dmrMenu, edacsMenu, fleetsyncMenu, flexMenu, ltrMenu,
-                mdcMenu, mptMenu, motoMenu, nbfmMenu, nxdnMenu, passportMenu, pocsagMenu, taitMenu, tetraMenu,
-                new SeparatorMenuItem(), lojackMenu);
+            mAddIdentifierButton.getItems().addAll(amMenu, p25Menu, dmrMenu, dpmrMenu, dstarMenu, edacsMenu, fleetsyncMenu, flexMenu,
+                ltrMenu, m17Menu, mdcMenu, mptMenu, motoMenu, nbfmMenu, nxdnMenu, openSkyMenu, passportMenu, pocsagMenu, taitMenu, tetraMenu,
+                tetrapolMenu, ysfMenu, new SeparatorMenuItem(), lojackMenu);
         }
 
         return mAddIdentifierButton;
@@ -1444,6 +1509,24 @@ public class AliasItemEditor extends Editor<Alias>
     }
 
     /**
+     * Menu Item for adding a new callsign alias identifier
+     */
+    public class AddCallsignItem extends MenuItem
+    {
+        public AddCallsignItem()
+        {
+            super("Callsign");
+            setOnAction(event -> {
+                Callsign callsign = new Callsign();
+                getIdentifiersList().getItems().add(callsign);
+                getIdentifiersList().getSelectionModel().select(callsign);
+                getIdentifiersList().scrollTo(callsign);
+                modifiedProperty().set(true);
+            });
+        }
+    }
+
+    /**
      * Menu Item for adding a new ESN alias identifier
      */
     public class AddEsnItem extends MenuItem
@@ -1609,6 +1692,24 @@ public class AliasItemEditor extends Editor<Alias>
     }
 
     /**
+     * Menu Item for adding a new DMR talkgroup alias identifier limited to a timeslot
+     */
+    public class AddDMRTimeslotTalkgroupItem extends MenuItem
+    {
+        public AddDMRTimeslotTalkgroupItem()
+        {
+            super("Talkgroup (Timeslot)");
+            setOnAction(event -> {
+                DMRTimeslotTalkgroup talkgroup = new DMRTimeslotTalkgroup();
+                getIdentifiersList().getItems().add(talkgroup);
+                getIdentifiersList().getSelectionModel().select(talkgroup);
+                getIdentifiersList().scrollTo(talkgroup);
+                modifiedProperty().set(true);
+            });
+        }
+    }
+
+    /**
      * Menu Item for adding a new TETRA network qualified talkgroup or radio alias identifier
      */
     public class AddTetraIdentifierItem extends MenuItem
@@ -1675,7 +1776,12 @@ public class AliasItemEditor extends Editor<Alias>
 
         public AddTalkgroupItem(Protocol protocol)
         {
-            super("Talkgroup");
+            this(protocol, "Talkgroup");
+        }
+
+        public AddTalkgroupItem(Protocol protocol, String label)
+        {
+            super(label);
             mProtocol = protocol;
             setOnAction(event -> {
                 Talkgroup talkgroup = new Talkgroup();
@@ -1697,7 +1803,12 @@ public class AliasItemEditor extends Editor<Alias>
 
         public AddTalkgroupRangeItem(Protocol protocol)
         {
-            super("Talkgroup Range");
+            this(protocol, "Talkgroup Range");
+        }
+
+        public AddTalkgroupRangeItem(Protocol protocol, String label)
+        {
+            super(label);
             mProtocol = protocol;
             setOnAction(event -> {
                 TalkgroupRange talkgroupRange = new TalkgroupRange();
