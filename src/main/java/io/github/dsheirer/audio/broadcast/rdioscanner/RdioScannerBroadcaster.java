@@ -228,6 +228,16 @@ public class RdioScannerBroadcaster extends AbstractAudioBroadcaster<RdioScanner
     }
 
     /**
+     * Indicates if the server's response to an upload says that the call was imported.  Rdio Scanner ends the message with
+     * a period and other servers that accept the same API (e.g. FD Tone Notify) don't.  Without this, each call that they
+     * accept counts as an error and holds the stream's following calls until it reconnects.
+     */
+    static boolean isImported(String response)
+    {
+        return response != null && response.toLowerCase().contains("call imported successfully");
+    }
+
+    /**
      * Describes a failed HTTP exchange: the status code and response, or the exception.
      */
     private static String describe(HttpResponse<String> response, Throwable throwable)
@@ -375,7 +385,7 @@ public class RdioScannerBroadcaster extends AbstractAudioBroadcaster<RdioScanner
                                 {
                                     String fileResponseString = fileResponse.body();
 
-                                    if(fileResponseString.contains("Call imported successfully."))
+                                    if(isImported(fileResponseString))
                                     {
                                         audioRecording.setStatus(RdioScannerBroadcaster.this, StreamStatus.SENT, null);
                                         incrementStreamedAudioCount();

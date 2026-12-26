@@ -102,4 +102,14 @@ public class RdioScannerUnitsTest
             assertFalse(entry.has("label"), "SDRTrunk must not send a unit tag/label - rdio-scanner ignores it");
         }
     }
+
+    @Test
+    void importedResponseWithAndWithoutPeriod()
+    {
+        org.junit.jupiter.api.Assertions.assertTrue(RdioScannerBroadcaster.isImported("Call imported successfully."));
+        org.junit.jupiter.api.Assertions.assertTrue(RdioScannerBroadcaster.isImported("Call imported successfully"));
+        org.junit.jupiter.api.Assertions.assertFalse(RdioScannerBroadcaster.isImported("Invalid API key"));
+        org.junit.jupiter.api.Assertions.assertFalse(RdioScannerBroadcaster.isImported("duplicate call rejected"));
+        org.junit.jupiter.api.Assertions.assertFalse(RdioScannerBroadcaster.isImported(null));
+    }
 }
