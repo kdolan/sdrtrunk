@@ -53,6 +53,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
     private ToggleSwitch mTestEnabledToggleSwitch;
     private ToggleSwitch mHealthReportsToggleSwitch;
     private ToggleSwitch mIncludeInterconnectToggleSwitch;
+    private FrequencyTalkgroupsField mFrequencyTalkgroupsField;
     private IntegerTextField mTestIntervalTextField;
 
     /**
@@ -77,6 +78,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
         getTestIntervalTextField().setDisable(item == null);
         getHealthReportsToggleSwitch().setDisable(item == null);
         getIncludeInterconnectToggleSwitch().setDisable(item == null);
+        getFrequencyTalkgroupsField().setDisable(item == null);
 
         if(item != null)
         {
@@ -88,6 +90,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             getTestIntervalTextField().set(item.getTestInterval());
             getHealthReportsToggleSwitch().setSelected(item.isHealthReports());
             getIncludeInterconnectToggleSwitch().setSelected(item.isIncludeTelephoneInterconnect());
+            getFrequencyTalkgroupsField().setText(item.getFrequencyTalkgroups());
         }
         else
         {
@@ -99,6 +102,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             getTestIntervalTextField().set(15);
             getHealthReportsToggleSwitch().setSelected(true);
             getIncludeInterconnectToggleSwitch().setSelected(false);
+            getFrequencyTalkgroupsField().setText(null);
         }
 
         modifiedProperty().set(false);
@@ -112,6 +116,11 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
     @Override
     public void save()
     {
+        if(getItem() != null && !getFrequencyTalkgroupsField().validate())
+        {
+            return;
+        }
+
         if(getItem() != null)
         {
             int systemID = getSystemIdTextField().get() != null ? getSystemIdTextField().get() : 0;
@@ -123,6 +132,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             getItem().setTestInterval(getTestIntervalTextField().get());
             getItem().setHealthReports(getHealthReportsToggleSwitch().isSelected());
             getItem().setIncludeTelephoneInterconnect(getIncludeInterconnectToggleSwitch().isSelected());
+            getItem().setFrequencyTalkgroups(getFrequencyTalkgroupsField().getText());
         }
 
         super.save();
@@ -245,6 +255,15 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             GridPane.setConstraints(getIncludeInterconnectToggleSwitch(), 1, row);
             mEditorPane.getChildren().add(getIncludeInterconnectToggleSwitch());
 
+            Label frequencyTalkgroupsLabel = new Label("Talkgroups by Frequency");
+            frequencyTalkgroupsLabel.setLabelFor(getFrequencyTalkgroupsField());
+            GridPane.setHalignment(frequencyTalkgroupsLabel, HPos.RIGHT);
+            GridPane.setConstraints(frequencyTalkgroupsLabel, 0, ++row);
+            mEditorPane.getChildren().add(frequencyTalkgroupsLabel);
+
+            GridPane.setConstraints(getFrequencyTalkgroupsField(), 1, row, 4, 1);
+            mEditorPane.getChildren().add(getFrequencyTalkgroupsField());
+
             GridPane.setConstraints(getTestButton(), 1, ++row);
             mEditorPane.getChildren().add(getTestButton());
         }
@@ -311,6 +330,18 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
         }
 
         return mTestEnabledToggleSwitch;
+    }
+
+    private FrequencyTalkgroupsField getFrequencyTalkgroupsField()
+    {
+        if(mFrequencyTalkgroupsField == null)
+        {
+            mFrequencyTalkgroupsField = new FrequencyTalkgroupsField();
+            mFrequencyTalkgroupsField.setDisable(true);
+            mFrequencyTalkgroupsField.textProperty().addListener(mEditorModificationListener);
+        }
+
+        return mFrequencyTalkgroupsField;
     }
 
     private ToggleSwitch getIncludeInterconnectToggleSwitch()

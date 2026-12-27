@@ -19,10 +19,12 @@
 
 package io.github.dsheirer.audio.broadcast.broadcastify;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
 import io.github.dsheirer.audio.broadcast.BroadcastConfiguration;
 import io.github.dsheirer.audio.broadcast.BroadcastFormat;
 import io.github.dsheirer.audio.broadcast.BroadcastServerType;
+import io.github.dsheirer.audio.broadcast.FrequencyTalkgroups;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.IntegerProperty;
@@ -48,6 +50,7 @@ public class BroadcastifyCallConfiguration extends BroadcastConfiguration
     private IntegerProperty mTestInterval = new SimpleIntegerProperty(15);
     private BooleanProperty mHealthReports = new SimpleBooleanProperty(true);
     private BooleanProperty mIncludeTelephoneInterconnect = new SimpleBooleanProperty(false);
+    private StringProperty mFrequencyTalkgroups = new SimpleStringProperty();
 
     /**
      * Constructor for faster jackson
@@ -230,6 +233,27 @@ public class BroadcastifyCallConfiguration extends BroadcastConfiguration
         return mIncludeTelephoneInterconnect;
     }
 
+    /**
+     * Talkgroup to upload each channel frequency as, see {@link FrequencyTalkgroups}.  When set, only the listed
+     * frequencies are uploaded.
+     */
+    @JacksonXmlProperty(isAttribute = true, localName = "frequency_talkgroups")
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public String getFrequencyTalkgroups()
+    {
+        return mFrequencyTalkgroups.get();
+    }
+
+    public void setFrequencyTalkgroups(String frequencyTalkgroups)
+    {
+        mFrequencyTalkgroups.set(frequencyTalkgroups);
+    }
+
+    public StringProperty frequencyTalkgroupsProperty()
+    {
+        return mFrequencyTalkgroups;
+    }
+
     @Override
     public BroadcastConfiguration copyOf()
     {
@@ -237,6 +261,7 @@ public class BroadcastifyCallConfiguration extends BroadcastConfiguration
         copy.setSystemID(getSystemID());
         copy.setHealthReports(isHealthReports());
         copy.setIncludeTelephoneInterconnect(isIncludeTelephoneInterconnect());
+        copy.setFrequencyTalkgroups(getFrequencyTalkgroups());
         return copy;
     }
 }

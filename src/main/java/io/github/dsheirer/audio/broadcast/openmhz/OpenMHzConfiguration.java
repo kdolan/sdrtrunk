@@ -19,10 +19,12 @@
 
  package io.github.dsheirer.audio.broadcast.openmhz;
 
+ import com.fasterxml.jackson.annotation.JsonInclude;
  import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
  import io.github.dsheirer.audio.broadcast.BroadcastConfiguration;
  import io.github.dsheirer.audio.broadcast.BroadcastFormat;
  import io.github.dsheirer.audio.broadcast.BroadcastServerType;
+ import io.github.dsheirer.audio.broadcast.FrequencyTalkgroups;
  import javafx.beans.binding.Bindings;
  import javafx.beans.property.BooleanProperty;
  import javafx.beans.property.IntegerProperty;
@@ -44,6 +46,7 @@
      private StringProperty mSystemName = new SimpleStringProperty();
      private StringProperty mApiKey = new SimpleStringProperty();
      private BooleanProperty mIncludeTelephoneInterconnect = new SimpleBooleanProperty(false);
+     private StringProperty mFrequencyTalkgroups = new SimpleStringProperty();
 
      /**
       * Constructor for faster jackson
@@ -150,12 +153,34 @@
          return mIncludeTelephoneInterconnect;
      }
 
+     /**
+      * Talkgroup to upload each channel frequency as, see {@link FrequencyTalkgroups}.  When set, only the listed
+      * frequencies are uploaded.
+      */
+     @JacksonXmlProperty(isAttribute = true, localName = "frequency_talkgroups")
+     @JsonInclude(JsonInclude.Include.NON_EMPTY)
+     public String getFrequencyTalkgroups()
+     {
+         return mFrequencyTalkgroups.get();
+     }
+
+     public void setFrequencyTalkgroups(String frequencyTalkgroups)
+     {
+         mFrequencyTalkgroups.set(frequencyTalkgroups);
+     }
+
+     public StringProperty frequencyTalkgroupsProperty()
+     {
+         return mFrequencyTalkgroups;
+     }
+
      @Override
      public BroadcastConfiguration copyOf()
      {
          OpenMHzConfiguration copy = new OpenMHzConfiguration();
          copy.setSystemName(getSystemName());
          copy.setIncludeTelephoneInterconnect(isIncludeTelephoneInterconnect());
+         copy.setFrequencyTalkgroups(getFrequencyTalkgroups());
          return copy;
      }
  }

@@ -27,6 +27,7 @@ import io.github.dsheirer.audio.broadcast.AbstractAudioBroadcaster;
 import io.github.dsheirer.audio.broadcast.AudioRecording;
 import io.github.dsheirer.audio.broadcast.BroadcastEvent;
 import io.github.dsheirer.audio.broadcast.BroadcastState;
+import io.github.dsheirer.audio.broadcast.FrequencyTalkgroups;
 import io.github.dsheirer.audio.broadcast.activity.StreamStatus;
 import io.github.dsheirer.audio.convert.InputAudioFormat;
 import io.github.dsheirer.audio.convert.MP3Setting;
@@ -211,6 +212,18 @@ import org.slf4j.LoggerFactory;
              audioRecording.setStatus(this, StreamStatus.SUPPRESSED, "Telephone interconnect call - Upload " +
                  "Telephone Interconnect is off (stream settings)");
              return;
+         }
+
+         if(audioRecording != null)
+         {
+             String suppressed = FrequencyTalkgroups.getSuppressedReason(
+                 getBroadcastConfiguration().getFrequencyTalkgroups(), audioRecording);
+
+             if(suppressed != null)
+             {
+                 audioRecording.setStatus(this, StreamStatus.SUPPRESSED, suppressed);
+                 return;
+             }
          }
 
          audioRecording.setStatus(this, StreamStatus.PENDING, getBroadcastState() != BroadcastState.CONNECTED ?
@@ -482,6 +495,15 @@ import org.slf4j.LoggerFactory;
       */
      private String getTo(AudioRecording audioRecording)
      {
+         //The stream's own talkgroup for the channel comes before the alias setting that all streams share
+         Integer streamTalkgroup = FrequencyTalkgroups.getTalkgroup(getBroadcastConfiguration().getFrequencyTalkgroups(),
+             audioRecording);
+
+         if(streamTalkgroup != null)
+         {
+             return String.valueOf(streamTalkgroup);
+         }
+
          Identifier identifier = audioRecording.getIdentifierCollection().getToIdentifier();
 
          if(identifier != null)

@@ -24,6 +24,7 @@
  import io.github.dsheirer.audio.broadcast.openmhz.OpenMHzConfiguration;
  import io.github.dsheirer.gui.control.IntegerTextField;
 import io.github.dsheirer.gui.playlist.streaming.AbstractBroadcastEditor;
+import io.github.dsheirer.gui.playlist.streaming.FrequencyTalkgroupsField;
 import io.github.dsheirer.playlist.PlaylistManager;
  import javafx.geometry.HPos;
  import javafx.geometry.Insets;
@@ -51,6 +52,7 @@ import javafx.scene.control.Tooltip;
      private TextField mHostTextField;
      private GridPane mEditorPane;
      private ToggleSwitch mIncludeInterconnectToggleSwitch;
+     private FrequencyTalkgroupsField mFrequencyTalkgroupsField;
 
      /**
       * Constructs an instance
@@ -71,6 +73,7 @@ import javafx.scene.control.Tooltip;
          getHostTextField().setDisable(item == null);
          getMaxAgeTextField().setDisable(item == null);
          getIncludeInterconnectToggleSwitch().setDisable(item == null);
+         getFrequencyTalkgroupsField().setDisable(item == null);
 
          if(item != null)
          {
@@ -79,6 +82,7 @@ import javafx.scene.control.Tooltip;
              getHostTextField().setText(item.getHost());
              getMaxAgeTextField().set((int)(item.getMaximumRecordingAge() / 1000));
              getIncludeInterconnectToggleSwitch().setSelected(item.isIncludeTelephoneInterconnect());
+             getFrequencyTalkgroupsField().setText(item.getFrequencyTalkgroups());
          }
          else
          {
@@ -87,6 +91,7 @@ import javafx.scene.control.Tooltip;
              getHostTextField().setText(null);
              getMaxAgeTextField().set(0);
              getIncludeInterconnectToggleSwitch().setSelected(false);
+             getFrequencyTalkgroupsField().setText(null);
          }
 
          modifiedProperty().set(false);
@@ -100,6 +105,11 @@ import javafx.scene.control.Tooltip;
      @Override
      public void save()
      {
+         if(getItem() != null && !getFrequencyTalkgroupsField().validate())
+         {
+             return;
+         }
+
          if(getItem() != null)
          {
              getItem().setSystemName(getSystemNameTextField().getText());
@@ -107,6 +117,7 @@ import javafx.scene.control.Tooltip;
              getItem().setApiKey(getApiKeyTextField().getText());
              getItem().setMaximumRecordingAge(getMaxAgeTextField().get() * 1000);
              getItem().setIncludeTelephoneInterconnect(getIncludeInterconnectToggleSwitch().isSelected());
+             getItem().setFrequencyTalkgroups(getFrequencyTalkgroupsField().getText());
          }
 
          super.save();
@@ -194,9 +205,30 @@ import javafx.scene.control.Tooltip;
              GridPane.setConstraints(getIncludeInterconnectToggleSwitch(), 1, row);
              mEditorPane.getChildren().add(getIncludeInterconnectToggleSwitch());
 
+             Label frequencyTalkgroupsLabel = new Label("Talkgroups by Frequency");
+             frequencyTalkgroupsLabel.setLabelFor(getFrequencyTalkgroupsField());
+             GridPane.setHalignment(frequencyTalkgroupsLabel, HPos.RIGHT);
+             GridPane.setConstraints(frequencyTalkgroupsLabel, 0, ++row);
+             mEditorPane.getChildren().add(frequencyTalkgroupsLabel);
+
+             GridPane.setConstraints(getFrequencyTalkgroupsField(), 1, row, 4, 1);
+             mEditorPane.getChildren().add(getFrequencyTalkgroupsField());
+
          }
 
          return mEditorPane;
+     }
+
+     private FrequencyTalkgroupsField getFrequencyTalkgroupsField()
+     {
+         if(mFrequencyTalkgroupsField == null)
+         {
+             mFrequencyTalkgroupsField = new FrequencyTalkgroupsField();
+             mFrequencyTalkgroupsField.setDisable(true);
+             mFrequencyTalkgroupsField.textProperty().addListener(mEditorModificationListener);
+         }
+
+         return mFrequencyTalkgroupsField;
      }
 
      private ToggleSwitch getIncludeInterconnectToggleSwitch()
