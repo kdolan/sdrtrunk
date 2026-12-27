@@ -1,10 +1,11 @@
 // sdrtrunk web client: sign-in and account requests, navigation between views (#/calls, #/events, #/operator,
-// #/channels, #/aliases, #/live, #/account, #/admin) and the shared page parts.
+// #/channels, #/aliases, #/signals, #/live, #/account, #/admin) and the shared page parts.
 import {api, onUnauthorized, setCsrfToken} from './api.js';
 import {live} from './live.js';
 import {el, revealable} from './format.js';
 import * as calls from './views/calls.js';
 import * as liveView from './views/live.js';
+import * as signals from './views/signals.js';
 import * as operator from './views/operator.js';
 import * as events from './views/events.js';
 import * as aliases from './views/aliases.js';
@@ -13,11 +14,11 @@ import * as account from './views/account.js';
 import * as admin from './views/admin.js';
 
 const VIEWS = {'#/calls': calls, '#/events': events, '#/operator': operator, '#/channels': channelsView,
-  '#/aliases': aliases, '#/live': liveView,
+  '#/aliases': aliases, '#/signals': signals, '#/live': liveView,
   '#/account': account, '#/admin': admin};
 // Views that need a permission
-const VIEW_PERMISSIONS = {'#/events': 'events.read', '#/operator': 'playlist.read', '#/aliases': 'playlist.read',
-  '#/channels': 'playlist.read', '#/admin': 'users.manage'};
+const VIEW_PERMISSIONS = {'#/events': 'events.read', '#/signals': 'events.read', '#/operator': 'playlist.read',
+  '#/aliases': 'playlist.read', '#/channels': 'playlist.read', '#/admin': 'users.manage'};
 const $ = (id) => document.getElementById(id);
 let me = null;
 let unmount = null;
@@ -131,6 +132,7 @@ function setUser(user) {
   setCsrfToken(user ? user.csrfToken : null);
   $('nav').hidden = !user || user.mustChangePassword;
   $('nav-events').hidden = !user || !user.permissions.includes('events.read');
+  $('nav-signals').hidden = !user || !user.permissions.includes('events.read');
   $('nav-channels').hidden = !user || !user.permissions.includes('playlist.read');
   $('nav-aliases').hidden = !user || !user.permissions.includes('playlist.read');
   $('nav-operator').hidden = !user || !user.permissions.includes('playlist.read');

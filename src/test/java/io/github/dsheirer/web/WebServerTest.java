@@ -224,6 +224,63 @@ public class WebServerTest
     }
 
     @Test
+    void signalLogIsListedDescribedAndConfigured() throws Exception
+    {
+        var service = new io.github.dsheirer.signallog.SignalLogService(java.util.List::of, null, null, mTempDir.resolve("db"),
+            mTempDir.resolve("surveys"));
+
+        try
+        {
+            var store = service.getStore();
+            long now = System.currentTimeMillis();
+            long id = store.add(154_130_000L, 9_000, now, now);
+            store.addActivity(id, new io.github.dsheirer.signallog.SignalStore.Activity(now, now, 5, 3_000, 60_000,
+                21.5, true));
+            long noise = store.add(155_000_000L, 9_000, now, now);
+            store.addActivity(noise, new io.github.dsheirer.signallog.SignalStore.Activity(now, now, 1, 100, 60_000,
+                7.0, true));
+            assertEquals(401, new Client().send("GET", "/api/v1/signals", null).status());
+            Client admin = signedInAdmin();
+            assertEquals(503, admin.send("GET", "/api/v1/signals", null).status());
+            mServer.setSignalLog(service);
+            JsonNode page = admin.send("GET", "/api/v1/signals", null).json();
+            assertEquals(1, page.get("signals").size(), "a detection heard once isn't listed");
+            assertFalse(page.get("referenceAvailable").asBoolean());
+            assertEquals(154_130_000L, page.get("signals").get(0).get("frequency").asLong());
+            assertEquals(2, admin.send("GET", "/api/v1/signals?all=true", null).json().get("signals").size());
+
+            JsonNode signal = admin.send("GET", "/api/v1/signals/" + id, null).json();
+            assertEquals(3_000, signal.get("activity").get(0).get("activeMs").asLong());
+            assertEquals(404, admin.send("GET", "/api/v1/signals/999", null).status());
+
+            Response named = admin.send("PUT", "/api/v1/signals/" + id, java.util.Map.of("label", " Chester ",
+                "notes", "", "ignored", true));
+            assertEquals(200, named.status());
+            assertEquals("Chester", named.json().get("label").asText());
+            assertTrue(named.json().get("notes").isNull());
+            assertEquals(0, admin.send("GET", "/api/v1/signals", null).json().get("signals").size());
+            assertEquals(400, admin.send("PUT", "/api/v1/signals/" + id, java.util.Map.of("label",
+                "x".repeat(201))).status());
+
+            assertEquals("OFF", admin.send("GET", "/api/v1/signals/status", null).json().get("state").asText());
+            JsonNode settings = admin.send("GET", "/api/v1/signals/settings", null).json().get("settings");
+            assertFalse(settings.get("enabled").asBoolean());
+            assertEquals(150_000_000L, settings.get("ranges").get(0).get("minimum").asLong());
+            assertEquals(400, admin.send("PUT", "/api/v1/signals/settings", java.util.Map.of("enabled", true))
+                .status(), "needs a tuner");
+            Response changed = admin.send("PUT", "/api/v1/signals/settings", java.util.Map.of("enabled", false,
+                "tuner", "RSP", "ranges", java.util.List.of(java.util.Map.of("minimum", 1_000_000, "maximum",
+                2_000_000)), "sessionHours", 12));
+            assertEquals(200, changed.status(), changed.raw().body());
+            assertEquals("RSP", service.getConfiguration().tuner());
+        }
+        finally
+        {
+            service.dispose();
+        }
+    }
+
+    @Test
     void unauthenticatedRequestsGetProblemDetails() throws Exception
     {
         Response response = new Client().send("GET", "/api/v1/auth/me", null);

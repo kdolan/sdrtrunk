@@ -49,11 +49,13 @@ import io.github.dsheirer.properties.SystemProperties;
 import io.github.dsheirer.sample.Listener;
 import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.TunerEvent;
+import io.github.dsheirer.source.tuner.manager.DiscoveredTuner;
 import io.github.dsheirer.source.tuner.manager.TunerManager;
 import io.github.dsheirer.source.tuner.ui.TunerSpectralDisplayManager;
 import io.github.dsheirer.util.DuplicateLibraryDetector;
 import io.github.dsheirer.util.ThreadPool;
 import io.github.dsheirer.vector.calibrate.CalibrationManager;
+import io.github.dsheirer.signallog.SignalLogService;
 import io.github.dsheirer.web.WebServer;
 import io.github.dsheirer.web.WebSources;
 import java.awt.GraphicsEnvironment;
@@ -92,7 +94,9 @@ public class SDRTrunk implements Listener<TunerEvent>
     private ResourceMonitor mResourceMonitor;
     private StorageRetention mStorageRetention;
     private WebServer mWebServer;
+    private SignalLogService mSignalLogService;
     private final AtomicBoolean mShutdown = new AtomicBoolean();
+    private static final long SIGNAL_LOG_TUNER_TIMEOUT_MILLIS = 5_000;
 
     public SDRTrunk(LaunchOptions options)
     {
@@ -230,6 +234,16 @@ public class SDRTrunk implements Listener<TunerEvent>
         //When the database wasn't available to load the playlist, the playlist loads when the database becomes
         //available.  Auto-start the channels then.
         mPlaylistManager.addDelayedLoadListener(this::autoStartChannels);
+        //Before the channels start, so that the signal log's tuner isn't taken by a channel
+        mSignalLogService = new SignalLogService(() -> mTunerManager.getAvailableTuners().stream()
+            .filter(DiscoveredTuner::hasTuner).map(DiscoveredTuner::getTuner).toList(),
+            mPlaylistManager.getChannelModel(),
+            mPlaylistManager.getRadioReference().getFrequencyIndex(),
+            mSettings.getDirectorySettings().getDirectoryDatabase(),
+            mSettings.getDirectorySettings().getDirectorySurveys());
+        mSignalLogService.start();
+        mSignalLogService.awaitTuner(SIGNAL_LOG_TUNER_TIMEOUT_MILLIS);
+        mWebServer.setSignalLog(mSignalLogService);
         mWebServer.setSources(new WebSources(mTunerManager, mPlaylistManager, mCallManager, mEventManager, aliasModel,
             mSettings.getTalkgroupFormatSettings()));
         mWebServer.start();
@@ -368,6 +382,12 @@ public class SDRTrunk implements Listener<TunerEvent>
         {
             mLog.info("Stopping web server ...");
             mWebServer.stop();
+        }
+
+        if(mSignalLogService != null)
+        {
+            mLog.info("Stopping signal log ...");
+            mSignalLogService.dispose();
         }
 
         mDiagnosticMonitor.stop();

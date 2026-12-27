@@ -31,6 +31,7 @@ import io.github.dsheirer.sample.Listener;
 import io.github.dsheirer.settings.SettingsType;
 import io.github.dsheirer.settings.web.WebServerSettings;
 import io.github.dsheirer.controller.NamingThreadFactory;
+import io.github.dsheirer.signallog.SignalLogService;
 import io.github.dsheirer.web.account.AccountService;
 import io.github.dsheirer.web.api.ApiException;
 import io.github.dsheirer.web.api.ApiSupport;
@@ -41,6 +42,7 @@ import io.github.dsheirer.web.api.ChannelMapsController;
 import io.github.dsheirer.web.api.PlaylistController;
 import io.github.dsheirer.web.api.PlaylistsController;
 import io.github.dsheirer.web.api.RecordsController;
+import io.github.dsheirer.web.api.SignalsController;
 import io.github.dsheirer.web.api.TunersController;
 import io.github.dsheirer.web.api.SystemController;
 import io.github.dsheirer.web.api.UserController;
@@ -127,6 +129,7 @@ public class WebServer
     private ScheduledFuture<?> mPurgeFuture;
     private ScheduledFuture<?> mRefreshFuture;
     private volatile WebSources mSources = WebSources.none();
+    private volatile SignalLogService mSignalLog;
     private volatile LiveHub mLiveHub;
     private LiveAudio mLiveAudio;
 
@@ -169,6 +172,14 @@ public class WebServer
             mSources.playlistManager().getChannelProcessingManager().addAudioSegmentListener(mLiveAudio);
             mLiveAudio.start();
         }
+    }
+
+    /**
+     * Sets the signal log that the web API reads, or null when there's none.
+     */
+    public void setSignalLog(SignalLogService signalLog)
+    {
+        mSignalLog = signalLog;
     }
 
     /**
@@ -428,6 +439,7 @@ public class WebServer
                 sources.playlistManager().getChannelModel()), mAccountService);
         ChannelsController channels = new ChannelsController(sources.playlistManager(), sources.talkgroupFormat());
         RecordsController records = new RecordsController(mDatabase, sources.aliasModel());
+        SignalsController signals = new SignalsController(() -> mSignalLog, mAccountService);
         mLiveHub = new LiveHub(sources, mDatabaseManager, mAccountService, mMapper);
         mLiveHub.attach();
         LiveEndpoint live = new LiveEndpoint(mLiveHub, mAccountService, mSessionManager, System::currentTimeMillis);
@@ -517,6 +529,7 @@ public class WebServer
             broadcasts.register(config.routes);
             channelMaps.register(config.routes);
             records.register(config.routes);
+            signals.register(config.routes);
             live.register(config.routes);
 
             config.routes.exception(ApiException.class, (e, ctx) ->

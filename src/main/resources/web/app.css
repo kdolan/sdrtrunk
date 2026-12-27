@@ -415,3 +415,31 @@ table.channel-list tr.running td.state .dot { background: var(--ok); }
 /* Calls: the browser paused the audio (a phone's screen locked, or no tap yet) */
 .audio-notice { display: block; width: 100%; margin-bottom: 8px; background: var(--warn); color: var(--bg);
   font-weight: 600; }
+
+/* Signals view */
+label.check { display: flex !important; align-items: center; gap: 6px; }
+textarea { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg);
+  color: var(--fg); min-width: 0; resize: vertical; }
+button.link { padding: 0; background: none; color: var(--link); font-variant-numeric: tabular-nums; }
+.signal-settings { max-width: 460px; margin: 0 0 16px; }
+table.grid.signals { min-width: 900px; }
+table.grid.signals tbody tr { cursor: pointer; }
+table.grid.signals tr.unconfirmed, table.grid.signals tr.ignored { opacity: 0.6; }
+table.grid.signals tr.signal-detail { cursor: default; }
+table.grid.signals tr.signal-detail > td { background: var(--bg); padding: 14px 16px; }
+.signal-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px 32px; }
+.signal-user { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.signal-user h3 { margin: 0 0 6px; font-size: 14px; }
+.signal-listing { margin: 8px 0; overflow-wrap: anywhere; }
+.listing { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border);
+  font-size: 12px; white-space: nowrap; }
+.listing.ok { color: var(--ok); border-color: currentColor; }
+.listing.warn { color: var(--warn); border-color: currentColor; }
+.listing.bad { color: var(--error); border-color: currentColor; }
+.listing.new { color: var(--link); border-color: currentColor; }
+.signal-hours { margin: 0 0 16px; }
+.signal-hours .bars { display: flex; align-items: flex-end; gap: 2px; height: 80px;
+  border-bottom: 1px solid var(--border); }
+.signal-hours .bars span { flex: 1; background: var(--accent); border-radius: 2px 2px 0 0; }
+.signal-hours .bar-labels { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+.signal-hours figcaption { font-size: 12px; margin-top: 4px; }

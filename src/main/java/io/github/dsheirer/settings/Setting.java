@@ -211,6 +211,9 @@ public enum Setting
     //Survey tab: the last survey configuration, as JSON
     SURVEY_CONFIGURATION(Node.GUI, "sdrtrunk.survey.configuration"),
 
+    //Signal log settings, as JSON
+    SIGNAL_LOG_CONFIGURATION(Node.GUI, "sdrtrunk.signal.log.configuration"),
+
     //Swing window and table state stored by earlier versions, read only to migrate it: argument is the swing key
     SWING_COLUMN_WIDTH(Node.SWING, "%s.column.%s"), //Arguments: table key and legacy column index
     SWING_HEIGHT(Node.SWING, "%s.height"),
