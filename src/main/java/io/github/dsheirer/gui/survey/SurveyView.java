@@ -145,6 +145,9 @@ public class SurveyView extends VBox
     //The summary, with the selected channel's details beside it
     private final SplitPane mSummaryPane;
     private SignalReevaluator mReevaluator;
+    //Signal listened to in the survey spectral display, marked in the table, or -1
+    private int mListeningId = -1;
+    private final Runnable mListeningListener = () -> Platform.runLater(this::updateListening);
     private final ToggleButton mTableToggle = new ToggleButton("Table");
     private final ToggleButton mSummaryToggle = new ToggleButton("Summary");
     private ColumnConfigurationButton mColumnButton;
@@ -154,6 +157,7 @@ public class SurveyView extends VBox
     private final Button mBrowseButton = new Button("Browse...");
     private final CheckBox mSubfoldersCheckBox = new CheckBox("Include Subfolders");
     private final CheckBox mSkipSurveyedCheckBox = new CheckBox("Skip Surveyed Recordings");
+    private final CheckBox mOpcodeInventoryCheckBox = new CheckBox("Opcode Inventory");
     private final Spinner<Integer> mMaxWindowSpinner = new Spinner<>(0, 1440,
         SurveyConfiguration.DEFAULT_MAX_WINDOW_MINUTES);
     private final Label mTunerLabel = new Label("Tuner");
@@ -184,6 +188,7 @@ public class SurveyView extends VBox
         SurveyConfiguration.DEFAULT_MAX_DISK_MB, 256);
     private final CheckBox mVoiceCheckBox = new CheckBox("Voice Recordings");
     private final CheckBox mAutoGainCheckBox = new CheckBox("Auto Gain");
+    private final CheckBox mMultiPassCheckBox = new CheckBox("Quick First Pass");
     private final Spinner<Integer> mVoiceChannelsSpinner = new Spinner<>(1, 32,
         SurveyConfiguration.DEFAULT_MAX_VOICE_CHANNELS);
     private long mDiskUsageBytes;
@@ -347,6 +352,7 @@ public class SurveyView extends VBox
 
         load(mSurveyManager.getLastConfiguration());
         mSurveyManager.addListener(mManagerListener);
+        mSurveyManager.getSignalTools().addListeningListener(mListeningListener);
 
         if(mSurveyManager.getModel() != null)
         {
@@ -497,6 +503,7 @@ public class SurveyView extends VBox
     public void dispose()
     {
         mSurveyManager.removeListener(mManagerListener);
+        mSurveyManager.getSignalTools().removeListeningListener(mListeningListener);
         mReference.dispose();
 
         if(mModel != null)
@@ -527,6 +534,9 @@ public class SurveyView extends VBox
         mSubfoldersCheckBox.setTooltip(new Tooltip("Also survey the recordings in the folder's subfolders"));
         mSkipSurveyedCheckBox.setTooltip(new Tooltip("Skip the recordings that already have a completed survey next " +
             "to them"));
+        mOpcodeInventoryCheckBox.setTooltip(new Tooltip("Counts the vendor-specific (non-standard) opcodes, and the " +
+            "standard opcodes that the decoder doesn't recognize, in each signal's valid messages.  The counts are " +
+            "shown at the bottom of the signal details and saved with the survey results."));
         mRecordingBox.getChildren().addAll(mRecordingPathField, mBrowseButton, mSubfoldersCheckBox,
             mSkipSurveyedCheckBox);
         mRecordingBox.setAlignment(Pos.CENTER_LEFT);
@@ -535,9 +545,15 @@ public class SurveyView extends VBox
         mRangesField.setPromptText("e.g. 851-869, 450-470");
         mRangesField.setTooltip(new Tooltip("Frequency ranges in MHz, as minimum-maximum, separated by commas.  A " +
             "range wider than the tuner is covered by parking the tuner on one window of it at a time."));
-        mDwellSpinner.setTooltip(new Tooltip("Length of each activity measurement, and the least time the tuner " +
-            "stays on a window.  The tuner stays parked until every signal in the window is accounted for and no " +
-            "new signal has appeared for a dwell."));
+        mMultiPassCheckBox.setSelected(true);
+        mMultiPassCheckBox.setTooltip(new Tooltip("For frequency ranges wider than the tuner: first visits every " +
+            "window for 5 seconds, then returns to the windows with the most signals left to identify, and to quiet " +
+            "windows now and then.  Otherwise the tuner stays on each window until every signal there is accounted " +
+            "for, or the maximum window time is up."));
+        mDwellSpinner.setTooltip(new Tooltip("Length of each activity measurement.  With a quick first pass, also the " +
+            "most time a later visit to a window takes, or twice as long when the visit waits for signals that are " +
+            "off the air.  Otherwise the least time the tuner stays on a window: until every signal in the window is " +
+            "accounted for and no new signal has appeared for a dwell."));
         mMaxWindowSpinner.setTooltip(new Tooltip("Most time the tuner stays on one window of several when a signal " +
             "there isn't accounted for, e.g. one that keyed up once.  0 stays until every signal is accounted for.  " +
             "A survey of one window never retunes."));
@@ -604,7 +620,12 @@ public class SurveyView extends VBox
         grid.addRow(0, new Label("Source"), source, new Label("Name"), mNameField);
         GridPane.setHgrow(source, Priority.ALWAYS);
         grid.add(new Label("Frequency Ranges (MHz)"), 0, 1);
-        grid.add(mRangesField, 1, 1, 3, 1);
+        //A reasonable width for several ranges, so that the opcode inventory option stays beside it
+        mRangesField.setPrefColumnCount(30);
+        mRangesField.setMaxWidth(Region.USE_PREF_SIZE);
+        HBox ranges = new HBox(12, mRangesField, mMultiPassCheckBox, mOpcodeInventoryCheckBox);
+        ranges.setAlignment(Pos.CENTER_LEFT);
+        grid.add(ranges, 1, 1, 3, 1);
         HBox timing = new HBox(6, new Label("Dwell (s)"), mDwellSpinner, new Label("Max Window (min)"),
             mMaxWindowSpinner, new Label("Threshold (dB)"), mThresholdSpinner, new Label("Analysis (s)"),
             mAnalysisSpinner, new Label("Concurrent Analyses"), mConcurrentSpinner, new Label("Concurrent Captures"),
@@ -627,7 +648,6 @@ public class SurveyView extends VBox
         recording.setAlignment(Pos.CENTER_LEFT);
         grid.add(recording, 0, 4, 4, 1);
         mNameField.setPrefColumnCount(14);
-        GridPane.setHgrow(mRangesField, Priority.ALWAYS);
         mTunerComboBox.setPrefWidth(260);
         return grid;
     }
@@ -718,6 +738,19 @@ public class SurveyView extends VBox
     {
         TableColumn<SurveyEntry,Long> frequency = column("frequency", "Frequency (MHz)", 125,
             SurveyEntry::getFrequency, value -> MHZ.format(value / 1E6));
+        frequency.setCellFactory(column -> new TableCell<>()
+        {
+            private final IconNode mListeningIcon = createListeningIcon();
+
+            @Override
+            protected void updateItem(Long item, boolean empty)
+            {
+                super.updateItem(item, empty);
+                SurveyEntry entry = empty || getTableRow() == null ? null : getTableRow().getItem();
+                setText(empty || item == null ? null : MHZ.format(item / 1E6));
+                setGraphic(entry != null && entry.getId() == mListeningId ? mListeningIcon : null);
+            }
+        });
         mTableView.getColumns().add(frequency);
         mTableView.getColumns().add(column("protocol", "Protocol", 140, SurveyEntry::getProtocol, value -> value));
         mTableView.getColumns().add(column("vendors", "Vendors", 120, SurveyEntry::getVendors, value -> value));
@@ -755,6 +788,32 @@ public class SurveyView extends VBox
         mTableView.getColumns().add(column("recordings", "Recordings", 75, entry -> entry.getRecordings().size(),
             value -> value > 0 ? String.valueOf(value) : ""));
         mTableView.getSortOrder().add(frequency);
+    }
+
+    /**
+     * Speaker icon beside the frequency of the signal listened to.  It follows the row's text color, so it shows on
+     * a selected row and with either theme.
+     */
+    private static IconNode createListeningIcon()
+    {
+        IconNode icon = new IconNode(FontAwesome.VOLUME_UP);
+        icon.setIconSize(13);
+        icon.setStyle("-fx-fill: -fx-text-background-color;");
+        return icon;
+    }
+
+    /**
+     * Marks the signal listened to in the table.  JavaFX thread.
+     */
+    private void updateListening()
+    {
+        int id = mSurveyManager.getSignalTools().getListeningId(mModel);
+
+        if(id != mListeningId)
+        {
+            mListeningId = id;
+            mTableView.refresh();
+        }
     }
 
     /**
@@ -985,6 +1044,7 @@ public class SurveyView extends VBox
         mRecordingPathField.setText(configuration.getRecordingPath());
         mSubfoldersCheckBox.setSelected(configuration.isIncludeSubfolders());
         mSkipSurveyedCheckBox.setSelected(configuration.isSkipSurveyed());
+        mOpcodeInventoryCheckBox.setSelected(configuration.isOpcodeInventory());
         mMaxWindowSpinner.getValueFactory().setValue(configuration.getMaxWindowMinutes());
 
         if(configuration.getTunerName() != null)
@@ -1017,6 +1077,7 @@ public class SurveyView extends VBox
         mMaxDiskSpinner.getValueFactory().setValue(configuration.getMaxDiskMB());
         mVoiceCheckBox.setSelected(configuration.isVoiceRecording());
         mAutoGainCheckBox.setSelected(configuration.isAutoGain());
+        mMultiPassCheckBox.setSelected(configuration.isMultiPass());
         mVoiceChannelsSpinner.getValueFactory().setValue(configuration.getMaxVoiceChannels());
     }
 
@@ -1032,6 +1093,7 @@ public class SurveyView extends VBox
             mRecordingPathField.getText().trim() : null);
         configuration.setIncludeSubfolders(mSubfoldersCheckBox.isSelected());
         configuration.setSkipSurveyed(mSkipSurveyedCheckBox.isSelected());
+        configuration.setOpcodeInventory(mOpcodeInventoryCheckBox.isSelected());
         configuration.setMaxWindowMinutes(mMaxWindowSpinner.getValue());
         configuration.setTunerName(mTunerComboBox.getValue());
         configuration.setName(mNameField.getText() != null ? mNameField.getText().trim() : null);
@@ -1069,6 +1131,7 @@ public class SurveyView extends VBox
         configuration.setMaxDiskMB(mMaxDiskSpinner.getValue());
         configuration.setVoiceRecording(mVoiceCheckBox.isSelected());
         configuration.setAutoGain(mAutoGainCheckBox.isSelected());
+        configuration.setMultiPass(mMultiPassCheckBox.isSelected());
         configuration.setMaxVoiceChannels(mVoiceChannelsSpinner.getValue());
         return configuration;
     }
@@ -1478,6 +1541,12 @@ public class SurveyView extends VBox
         //Row positions changed
         mRowIndexes.clear();
         updateSummary();
+
+        //The signal listened to can merge into another
+        if(id == mListeningId)
+        {
+            updateListening();
+        }
     }
 
     private void updateEntry(SurveyEntry entry)
@@ -1767,10 +1836,14 @@ public class SurveyView extends VBox
         mSubfoldersCheckBox.setManaged(folder);
         mSkipSurveyedCheckBox.setVisible(folder);
         mSkipSurveyedCheckBox.setManaged(folder);
+        //The opcode inventory is only taken by a recording or folder survey
+        mOpcodeInventoryCheckBox.setVisible(!live);
+        mOpcodeInventoryCheckBox.setManaged(!live);
         mRecordingPathField.setPromptText(folder ? "Choose a folder of tuner baseband recordings" :
             "Choose a tuner baseband recording");
         mRangesField.setDisable(!live);
         mMaxWindowSpinner.setDisable(!live);
+        mMultiPassCheckBox.setDisable(!live);
         mCapturesSpinner.setDisable(!live);
         mRunModeComboBox.setDisable(!live);
         boolean timed = live && mRunModeComboBox.getValue() == SurveyConfiguration.RunMode.DURATION;

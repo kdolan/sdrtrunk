@@ -136,6 +136,9 @@ public final class CandidateFactory
     public static final String TETRA_COLOUR_CODE = "Colour Code";
     public static final String TETRA_MAIN_CARRIER = "Main Carrier";
 
+    static final String DMR = "DMR";
+    static final String DMR_COLOR_CODE = "DCC";
+
     private CandidateFactory()
     {
     }
@@ -156,7 +159,7 @@ public final class CandidateFactory
             .setVariant("P25 Phase 1", HeuristicResult.Heuristic.PSK));
         candidates.add(new P25PSKCandidate("P25 Phase 2", 6000, 40, P25P2SoftSyncDetector.SYNC_PATTERN,
             () -> new P25P2DecoderHDQPSK(new DecodeConfigP25Phase2()), CandidateFactory::extractP25Phase2));
-        candidates.add(new BasebandCandidate("DMR", 20, () -> new DMRDecoder(new DecodeConfigDMR(), false),
+        candidates.add(new BasebandCandidate(DMR, 20, () -> new DMRDecoder(new DecodeConfigDMR(), false),
             CandidateFactory::extractDMR));
         candidates.add(new BasebandCandidate("NXDN48", 20,
             () -> new NXDNDecoder(new DecodeConfigNXDN(TransmissionMode.M4800)),
@@ -167,8 +170,10 @@ public final class CandidateFactory
         candidates.add(new BasebandCandidate("NXDN Type-D", 20,
             () -> new NXDNDecoder(new DecodeConfigNXDN(TransmissionMode.TYPE_D)),
             CandidateFactory::extractNXDN));
-        candidates.add(new BasebandCandidate("dPMR", 20, () -> new DPMRDecoder(new DecodeConfigDPMR()), null));
-        candidates.add(new BasebandCandidate("YSF", 20, () -> new YSFDecoder(new DecodeConfigYSF()), null));
+        candidates.add(new BasebandCandidate("dPMR", 20, () -> new DPMRDecoder(new DecodeConfigDPMR()),
+            OpcodeInventory::dpmr));
+        candidates.add(new BasebandCandidate("YSF", 20, () -> new YSFDecoder(new DecodeConfigYSF()),
+            OpcodeInventory::ysf));
         candidates.add(new BasebandCandidate("M17", 20, () -> new M17Decoder(new DecodeConfigM17()),
             CandidateFactory::extractM17));
         candidates.add(new BasebandCandidate("TETRA", 20, () -> new TetraDecoder(tetraConfig(TetraMode.TMO)),
@@ -356,10 +361,12 @@ public final class CandidateFactory
      */
     private static void extractDMR(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.dmr(message, details);
+
         if(message instanceof DataMessage dataMessage && dataMessage.getSlotType() != null)
         {
             //Digital color code
-            details.add("DCC", "DCC:" + dataMessage.getSlotType().getColorCode());
+            details.add(DMR_COLOR_CODE, "DCC:" + dataMessage.getSlotType().getColorCode());
         }
 
         io.github.dsheirer.module.decode.dmr.message.type.Vendor vendor = null;
@@ -414,6 +421,8 @@ public final class CandidateFactory
      */
     private static void extractP25Phase2(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.p25Phase2(message, details);
+
         if(message instanceof MacMessage mac && mac.isValid())
         {
             details.add(ProtocolDetails.CHANNEL_TYPE, "Traffic");
@@ -430,6 +439,8 @@ public final class CandidateFactory
      */
     private static void extractNXDN(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.nxdn(message, details);
+
         if(message instanceof NXDNMessage nxdn && nxdn.getLICH() != null)
         {
             RFChannel channel = nxdn.getLICH().getRFChannel();
@@ -468,6 +479,8 @@ public final class CandidateFactory
      */
     private static void extractP25Phase1(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.p25Phase1(message, details);
+
         if(message instanceof P25P1Message p25 && p25.getNAC() != null)
         {
             details.add("NAC", p25.getNAC().toString());
@@ -532,6 +545,8 @@ public final class CandidateFactory
      */
     private static void extractLTRNet(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.ltrNet(message, details);
+
         int lcn = 0;
 
         if(message instanceof LtrNetMessage ltrNet && ltrNet.isValid())
@@ -562,6 +577,8 @@ public final class CandidateFactory
      */
     private static void extractMotorolaTypeII(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.motorolaTypeII(message, details);
+
         if(!(message instanceof MotorolaTypeIIMessage moto) || !moto.isValid())
         {
             return;
@@ -587,6 +604,8 @@ public final class CandidateFactory
      */
     private static void extractM17(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.m17(message, details);
+
         if(message instanceof LinkSetup linkSetup && linkSetup.isValid())
         {
             details.add(ProtocolDetails.CHANNEL_TYPE, linkSetup.isVoice() ? "Voice" : "Data");
@@ -601,6 +620,8 @@ public final class CandidateFactory
      */
     private static void extractTetra(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.tetra(message, details);
+
         if(message instanceof MacSync sync && sync.getMleSync() != null)
         {
             details.add(TETRA_MCC, String.valueOf(sync.getMleSync().getMcc()));
@@ -652,6 +673,8 @@ public final class CandidateFactory
      */
     private static void extractMPT1327(IMessage message, ProtocolDetails details)
     {
+        OpcodeInventory.mpt1327(message, details);
+
         if(message instanceof MPT1327Message mpt && mpt.isValid() && mpt.hasSystemID())
         {
             details.add("System", mpt.getSiteID());

@@ -33,6 +33,7 @@ import io.github.dsheirer.module.analyze.IdenCandidate;
 import io.github.dsheirer.module.analyze.OpenSkyCandidate;
 import io.github.dsheirer.module.analyze.AFSKMode;
 import io.github.dsheirer.module.analyze.HeuristicResult;
+import io.github.dsheirer.module.analyze.OpcodeCount;
 import io.github.dsheirer.module.analyze.ProtocolDetails;
 import io.github.dsheirer.module.analyze.TetrapolCandidate;
 import java.util.ArrayList;
@@ -61,6 +62,9 @@ public final class SurveyFingerprint
     private static final double HEURISTIC_SCORE = 0.5;
     //Narrower of the two FM voice channel widths
     static final double FM_VOICE_MINIMUM_BANDWIDTH = 12_500.0;
+    //Paging channel widths
+    private static final double PAGER_NARROW_BANDWIDTH = 12_500.0;
+    private static final double PAGER_WIDE_BANDWIDTH = 25_000.0;
     //Signal analyzer's CTCSS and DCS signaling candidates
     static final String CTCSS = "CTCSS";
     static final String DCS = "DCS";
@@ -126,9 +130,35 @@ public final class SurveyFingerprint
      */
     public static void apply(SurveyEntry entry, AnalysisSnapshot snapshot, long time)
     {
+        apply(entry, snapshot, time, false);
+    }
+
+    /**
+     * Applies a completed analysis that found the signal, as apply() does, and adds the opcode counts of the
+     * analysis to the signal's opcode inventory
+     * @param inventory true to add the counts of the identified protocol's vendor-specific and unrecognized opcodes
+     */
+    public static void apply(SurveyEntry entry, AnalysisSnapshot snapshot, long time, boolean inventory)
+    {
         applyAnalysis(entry, snapshot, time);
         //Also when an earlier identification is kept: the analysis measured the signal's width again
         applyChannelBandwidth(entry);
+
+        if(inventory)
+        {
+            entry.setOpcodeInventory(true);
+            entry.setOpcodes(OpcodeCount.merge(entry.getOpcodes(), getOpcodes(snapshot)));
+        }
+    }
+
+    /**
+     * Opcode counts of the protocol that the analysis identified, or an empty list.  Each analysis decodes its own
+     * samples, so the counts of successive analyses of a signal add up.
+     */
+    static List<OpcodeCount> getOpcodes(AnalysisSnapshot snapshot)
+    {
+        CandidateResult best = snapshot != null ? snapshot.getBestProtocol() : null;
+        return best != null && best.score() >= POSSIBLE_SCORE ? best.opcodes() : List.of();
     }
 
     /**
@@ -138,8 +168,26 @@ public final class SurveyFingerprint
      */
     public static void reapply(SurveyEntry entry, AnalysisSnapshot snapshot, long time)
     {
+        reapply(entry, snapshot, time, false);
+    }
+
+    /**
+     * Applies a re-evaluation as reapply() does.  The re-evaluation's opcode counts replace the signal's opcode
+     * inventory, since it decodes samples that earlier analyses may have decoded too.
+     * @param inventory true to replace the inventory with the re-evaluation's counts
+     */
+    public static void reapply(SurveyEntry entry, AnalysisSnapshot snapshot, long time, boolean inventory)
+    {
+        if(inventory)
+        {
+            entry.setOpcodeInventory(true);
+            entry.setOpcodes(getOpcodes(snapshot));
+        }
+
         entry.setProtocol(null);
         entry.setConfidence(0.0);
+        //The re-evaluation may analyze the samples that the evidence is from
+        entry.setEvidence(null);
         entry.setStatus(SurveyEntry.Status.ANALYZING);
         applyAnalysis(entry, snapshot, time);
 
@@ -278,6 +326,16 @@ public final class SurveyFingerprint
             return;
         }
 
+        //A quiet moment says nothing about the signal: keep what an earlier analysis measured
+        boolean keepDescription = !isPager && score < POSSIBLE_SCORE && significant.isEmpty() && fingerprint == null &&
+            signaling.isEmpty() && UNKNOWN.equals(entry.getProtocol()) && !entry.getDetails().isEmpty();
+
+        if(keepDescription)
+        {
+            restoreStatus(entry);
+            return;
+        }
+
         entry.setHeuristics(heuristics);
 
         if(isPager)
@@ -394,6 +452,14 @@ public final class SurveyFingerprint
     }
 
     /**
+     * Indicates if the protocol describes a signal that no decoder identified, however sure the description is
+     */
+    static boolean isDescription(String protocol)
+    {
+        return CARRIER.equals(protocol) || WIDEBAND.equals(protocol) || UNKNOWN.equals(protocol);
+    }
+
+    /**
      * Status of an entry after an analysis that didn't change its identification
      */
     public static void restoreStatus(SurveyEntry entry)
@@ -403,6 +469,10 @@ public final class SurveyFingerprint
             if(entry.getProtocol() == null)
             {
                 entry.setStatus(SurveyEntry.Status.DETECTED);
+            }
+            else if(isDescription(entry.getProtocol()))
+            {
+                entry.setStatus(SurveyEntry.Status.UNIDENTIFIED);
             }
             else if(entry.getConfidence() >= IDENTIFIED_SCORE || ANALOG_FM.equals(entry.getProtocol()))
             {
@@ -491,8 +561,8 @@ public final class SurveyFingerprint
      * signal as wide as the analysis passband isn't measured at all.  E.g. TETRA's 18 ksymbol/s π/4-DQPSK, with its
      * 0.35 root raised cosine, spans 24.3 kHz of its 25 kHz channel.
      *
-     * The FM protocols, analog and with data on the audio, are used on 12.5 and 25 kHz channels, so their measured
-     * width is kept.
+     * The other FM protocols, analog and with data on the audio, are used on 12.5 and 25 kHz channels, so their measured
+     * width is kept.  MPT-1327 is given its 12.5 kHz channel.
      * @param protocol candidate name
      * @return width in Hertz, or NaN when the protocol's signals are measured
      */
@@ -520,7 +590,7 @@ public final class SurveyFingerprint
         return switch(protocol)
         {
             case "P25 Phase 1 C4FM", "P25 Phase 1 LSM", "P25 Phase 2", MixedP25.NAME, "DMR", "NXDN96", "NXDN Type-D", "YSF",
-                 "M17", TetrapolCandidate.NAME ->
+                 "M17", "MPT-1327", TetrapolCandidate.NAME ->
                 12_500.0;
             case "NXDN48", "dPMR" -> 6_250.0;
             case HvdSmrCandidate.NAME, IdenCandidate.NAME, OpenSkyCandidate.NAME -> 25_000.0;
@@ -555,7 +625,8 @@ public final class SurveyFingerprint
     }
 
     /**
-     * Gives an identified signal the channel width of its protocol, when it has one
+     * Gives an identified signal the channel width of its protocol, when it has one.  Paging is used on 12.5 and 25 kHz
+     * channels: a pager signal gets the narrower channel, or the wider when it measures wider than the narrower.
      */
     static void applyChannelBandwidth(SurveyEntry entry)
     {
@@ -566,6 +637,11 @@ public final class SurveyFingerprint
             if(!Double.isNaN(channel))
             {
                 entry.setBandwidth(channel);
+            }
+            else if(PAGER.equals(entry.getProtocol()))
+            {
+                entry.setBandwidth(entry.getBandwidth() > PAGER_NARROW_BANDWIDTH ? PAGER_WIDE_BANDWIDTH :
+                    PAGER_NARROW_BANDWIDTH);
             }
             //An FM voice channel is at least 12.5 kHz wide in the land mobile bands, and anywhere that a steady CTCSS
             //tone or DCS code confirms FM voice, so a quiet moment or a weak signal that measures narrower doesn't

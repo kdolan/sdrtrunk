@@ -24,10 +24,13 @@ import io.github.dsheirer.module.analyze.AnalysisState;
 import io.github.dsheirer.module.analyze.CandidateGroup;
 import io.github.dsheirer.module.analyze.CandidateResult;
 import io.github.dsheirer.module.analyze.HeuristicResult;
+import io.github.dsheirer.module.analyze.OpcodeCount;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -48,6 +51,103 @@ public class SurveyModelTest
     private static BandActivityDetector.DetectedSignal signal(long frequency, double duty)
     {
         return new BandActivityDetector.DetectedSignal(frequency, 11000, 30, 20, duty);
+    }
+
+    @Test
+    void indexesFollowCorrectionsMergesAndReload() throws Exception
+    {
+        SurveyModel model = SurveyModel.create(mFolder, new SurveyConfiguration());
+        int first = model.track(signal(450_000_000, 1), 1).id();
+        int second = model.track(signal(451_000_000, 1), 2).id();
+        model.updateEntry(first, entry -> {
+            entry.setFrequency(451_000_000);
+            entry.setBandwidth(200_000);
+            entry.setStatus(SurveyEntry.Status.ANALYZING);
+        });
+        assertNull(model.findEntry(450_000_000));
+        assertEquals(first, model.findEntry(451_090_000));
+        assertEquals(first, model.findEntry(451_000_000));
+        model.consolidate(Long.MIN_VALUE, Long.MAX_VALUE);
+        assertEquals(2, model.getEntries(451_000_000, 451_000_000).size());
+        model.updateEntry(first, entry -> entry.setStatus(SurveyEntry.Status.DETECTED));
+        model.updateEntry(second, entry -> {
+            entry.setFrequency(451_020_000);
+            entry.setBandwidth(25000);
+        });
+        model.consolidate(451_000_000, 451_000_000);
+        assertNull(model.getEntry(second));
+        assertTrue(model.getEntries(451_020_000, 451_020_000).isEmpty());
+        model.save();
+        SurveyModel reopened = SurveyModel.open(mFolder);
+        assertEquals(first, reopened.findEntry(451_000_000));
+        assertEquals(451_000_000, reopened.getEntry(first).getFrequency());
+    }
+
+    @Test
+    void changedRowsRecheckOlderNeighborsAfterGlobalConsolidation() throws Exception
+    {
+        SurveyModel model = SurveyModel.create(mFolder, new SurveyConfiguration());
+        int earlier = model.track(signal(450_000_000, 1), 1).id();
+        int moved = model.track(signal(451_000_000, 1), 2).id();
+
+        for(int index = 0; index < 10; index++)
+        {
+            model.track(signal(452_000_000 + index * 100_000L, 1), 3);
+        }
+
+        model.consolidate(Long.MIN_VALUE, Long.MAX_VALUE);
+        model.updateEntry(moved, entry -> {
+            entry.setFrequency(450_000_000);
+            entry.setStatus(SurveyEntry.Status.ANALYZING);
+        });
+        model.consolidate(Long.MIN_VALUE, Long.MAX_VALUE);
+        assertEquals(2, model.getEntries(450_000_000, 450_000_000).size());
+        model.updateEntry(moved, entry -> entry.setStatus(SurveyEntry.Status.DETECTED));
+        model.consolidate(Long.MIN_VALUE, Long.MAX_VALUE);
+        assertNull(model.getEntry(moved));
+        assertEquals(earlier, model.findEntry(450_000_000));
+        assertNull(model.findEntry(451_000_000));
+    }
+
+    @Test
+    void indexedMergesMatchOriginalPairOrder() throws Exception
+    {
+        SurveyModel model = SurveyModel.create(mFolder, new SurveyConfiguration());
+        Random random = new Random(3098);
+
+        for(int index = 0; index < 400; index++)
+        {
+            int id = model.track(signal(100_000_000 + index * 50000L, 1), 1).id();
+            model.updateEntry(id, entry -> {
+                entry.setFrequency(450_000_000 + random.nextInt(500) * 5000L);
+                entry.setBandwidth(5000 + random.nextInt(30000));
+            });
+        }
+
+        //These unclassified entries tie on quality, so the original first row wins each merge.
+        List<SurveyEntry> expected = new ArrayList<>(model.getEntries(Long.MIN_VALUE, Long.MAX_VALUE));
+        int index = 0;
+
+        while(index < expected.size())
+        {
+            SurveyEntry a = expected.get(index++);
+            for(SurveyEntry b: expected)
+            {
+                if(SurveyModel.isSameSignal(a, b))
+                {
+                    SurveyModel.merge(a, b);
+                    expected.remove(b);
+                    index = 0;
+                    break;
+                }
+            }
+        }
+
+        model.consolidate(Long.MIN_VALUE, Long.MAX_VALUE);
+        List<SurveyEntry> actual = model.getEntries(Long.MIN_VALUE, Long.MAX_VALUE);
+        assertEquals(expected.stream().map(SurveyEntry::getId).toList(), actual.stream().map(SurveyEntry::getId).toList());
+        assertEquals(expected.stream().map(SurveyEntry::getBandwidth).toList(),
+            actual.stream().map(SurveyEntry::getBandwidth).toList());
     }
 
     @Test
@@ -697,5 +797,37 @@ public class SurveyModelTest
         assertEquals("TETRA", entry.getProtocol());
         //The unsaved change went along with the revision: the model is saved whole
         assertEquals("Not saved", entry.getVendors());
+    }
+
+    /**
+     * Test: the opcode inventory and its option are saved with the survey and read back; merged rows add their counts
+     */
+    @Test
+    void opcodeInventoryIsSavedAndMerged() throws Exception
+    {
+        SurveyConfiguration configuration = new SurveyConfiguration();
+        configuration.setSource(SurveyConfiguration.Source.RECORDING);
+        configuration.setOpcodeInventory(true);
+        assertTrue(configuration.isTakingOpcodeInventory());
+        SurveyModel model = SurveyModel.create(mFolder.resolve("inventory"), configuration);
+        OpcodeCount count = new OpcodeCount("CSBK", "MOTOROLA CAP+", 16, 0x3E, OpcodeCount.UNKNOWN, 12);
+        SurveyModel.Tracked tracked = model.addSignal(452_100_000, 12_000, 1000,
+            entry -> entry.setOpcodes(List.of(count)));
+        model.save();
+
+        SurveyModel saved = SurveyModel.open(model.getFolder());
+        assertTrue(saved.getResults().getConfiguration().isOpcodeInventory());
+        assertEquals(List.of(count), saved.getEntry(tracked.id()).getOpcodes());
+
+        SurveyEntry kept = new SurveyEntry();
+        kept.setOpcodes(List.of(count));
+        SurveyEntry other = new SurveyEntry();
+        other.setOpcodes(List.of(count.withCount(3)));
+        SurveyModel.merge(kept, other);
+        assertEquals(15, kept.getOpcodes().get(0).count());
+
+        //A live survey doesn't take an inventory
+        configuration.setSource(SurveyConfiguration.Source.LIVE);
+        assertFalse(configuration.isTakingOpcodeInventory());
     }
 }
