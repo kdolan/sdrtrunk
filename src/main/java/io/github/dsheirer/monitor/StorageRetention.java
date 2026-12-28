@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -43,16 +44,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Deletes recordings, event logs and application logs that are older than the retention period (Settings >> Storage),
- * so that a node that records many channels does not fill its disk.  Runs shortly after startup and then hourly.
+ * Deletes baseband recordings and event logs that are older than the retention period (Settings >> Storage), so that a
+ * node that records many channels does not fill its disk.  Runs shortly after startup and then hourly.
+ *
+ * Call recordings are left alone: the call database lists them, and its age-off rules (Settings >> Database) delete them
+ * together with their database rows.  Deleting them here would leave calls that can't be played.  Application logs are
+ * left alone too: the application log deletes its own old files.
  *
  * Only regular files whose last-modified time is older than the cutoff are deleted, and then any sub-folders left
  * empty.  The output folder itself is never removed.  A folder is skipped when it is, or contains, the application
  * root, configuration, playlist or JMBE folder, so a recordings folder pointed at the wrong place can't remove the
  * user's settings.  Files that are open (being written) can't be deleted on Windows and are retried next pass.
  *
- * Disk guard: when the recordings drive has less than {@link #MIN_FREE_BYTES} free, the oldest recordings are deleted
- * (whatever their age, never one modified in the last {@link #ACTIVE_WINDOW}) until {@link #TARGET_FREE_BYTES} is
+ * Disk guard: when the recordings drive has less than {@link #MIN_FREE_BYTES} free, the oldest baseband recordings are
+ * deleted (whatever their age, never one modified in the last {@link #ACTIVE_WINDOW}) until {@link #TARGET_FREE_BYTES} is
  * free, so a node recording many channels can't fill its disk before the retention period is reached.
  */
 public class StorageRetention
@@ -92,7 +97,7 @@ public class StorageRetention
     }
 
     /**
-     * One retention pass over the recordings, event logs and application logs folders.
+     * One retention pass over the recordings and event logs folders.
      */
     void runOnce()
     {
@@ -121,8 +126,7 @@ public class StorageRetention
             protectedPaths.add(directories.getDirectoryDatabaseBackup());
             protectedPaths.add(directories.getDirectorySurveys());
 
-            for(Path folder: List.of(directories.getDirectoryRecording(), directories.getDirectoryEventLog(),
-                directories.getDirectoryApplicationLog()))
+            for(Path folder: List.of(directories.getDirectoryRecording(), directories.getDirectoryEventLog()))
             {
                 Result result = purge(folder, cutoff, protectedPaths);
 
@@ -145,8 +149,14 @@ public class StorageRetention
                     Result result = purgeOldest(recordings, TARGET_FREE_BYTES - free,
                         Instant.now().minus(ACTIVE_WINDOW), protectedPaths);
                     mLog.warn("Storage guard: " + FileUtils.byteCountToDisplaySize(free) + " free on the recordings " +
-                        "drive - deleted the oldest " + result.deletedFiles() + " recordings (" +
+                        "drive - deleted the oldest " + result.deletedFiles() + " baseband recordings (" +
                         FileUtils.byteCountToDisplaySize(result.deletedBytes()) + ")");
+
+                    if(result.deletedBytes() < MIN_FREE_BYTES - free)
+                    {
+                        mLog.warn("Storage guard: the drive is still nearly full.  Call recordings are only deleted by " +
+                            "the age-off rules in Settings >> Database.");
+                    }
                 }
             }
         }
@@ -161,6 +171,16 @@ public class StorageRetention
     }
 
     /**
+     * Indicates if the file is the recorded audio of a call, which belongs to the call database's age-off rules.  Every
+     * other wave file in the recordings folder is baseband and has that in its name.
+     */
+    static boolean isCallRecording(Path file)
+    {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        return name.endsWith(".mp3") || (name.endsWith(".wav") && !name.contains("baseband"));
+    }
+
+    /**
      * Outcome of a purge
      * @param deletedFiles count
      * @param deletedBytes total size of the deleted files
@@ -170,7 +190,8 @@ public class StorageRetention
     public record Result(int deletedFiles, long deletedBytes, int failedFiles, boolean skipped) {}
 
     /**
-     * Deletes regular files under the folder last modified before the cutoff, then sub-folders left empty.
+     * Deletes regular files under the folder last modified before the cutoff, other than call recordings, then
+     * sub-folders left empty.
      * @param folder to purge; it is never deleted itself
      * @param cutoff files modified before this instant are deleted
      * @param protectedPaths folders that must survive: when the folder is one of these or contains one, nothing is done
@@ -201,8 +222,8 @@ public class StorageRetention
     }
 
     /**
-     * Deletes the least recently modified regular files under the folder until at least the requested number of bytes
-     * has been deleted.  Folders are left in place for the age-based purge.
+     * Deletes the least recently modified regular files under the folder, other than call recordings, until at least
+     * the requested number of bytes has been deleted.  Folders are left in place for the age-based purge.
      * @param folder to delete from
      * @param bytesToFree target
      * @param notAfter files modified after this instant (being written) are never deleted
@@ -275,7 +296,8 @@ public class StorageRetention
                     {
                         collect(entry, notAfter, candidates);
                     }
-                    else if(attributes.isRegularFile() && attributes.lastModifiedTime().toInstant().isBefore(notAfter))
+                    else if(attributes.isRegularFile() && !isCallRecording(entry) &&
+                        attributes.lastModifiedTime().toInstant().isBefore(notAfter))
                     {
                         candidates.add(new Candidate(entry, attributes.lastModifiedTime().toInstant(), attributes.size()));
                     }
@@ -329,7 +351,8 @@ public class StorageRetention
                         remaining--;
                     }
                 }
-                else if(attributes.isRegularFile() && attributes.lastModifiedTime().toInstant().isBefore(cutoff))
+                else if(attributes.isRegularFile() && !isCallRecording(entry) &&
+                    attributes.lastModifiedTime().toInstant().isBefore(cutoff))
                 {
                     try
                     {

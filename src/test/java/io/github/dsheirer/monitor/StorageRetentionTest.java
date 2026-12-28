@@ -60,8 +60,8 @@ public class StorageRetentionTest
     {
         Path recordings = mTemp.resolve("recordings");
         Path old = file(recordings, "20261101_baseband.wav", 20, 1000);
-        Path edge = file(recordings, "20261119_call.mp3", 8, 10);
-        Path fresh = file(recordings, "20261126_call.mp3", 1, 10);
+        Path edge = file(recordings, "20261119_baseband.wav", 8, 10);
+        Path fresh = file(recordings, "20261126_baseband.wav", 1, 10);
         Path channel = recordings.resolve("Municipalities_Raymond_Raymond-PD_42");
         Path oldInChannel = file(channel, "old_baseband.wav", 30, 500);
         Path freshInChannel = file(channel, "new_baseband.wav", 0, 500);
@@ -76,6 +76,26 @@ public class StorageRetentionTest
         assertTrue(Files.exists(fresh));
         assertTrue(Files.exists(freshInChannel));
         assertTrue(Files.isDirectory(channel), "a folder that still holds files is kept");
+    }
+
+    @Test
+    public void callRecordingsBelongToTheCallDatabase() throws IOException
+    {
+        Path channel = mTemp.resolve("recordings").resolve("Fire_1");
+        Path mp3 = file(channel, "20261001_call.mp3", 60, 1000);
+        Path wav = file(channel, "20261001_call.WAV", 60, 1000);
+        Path baseband = file(channel, "20261001_120000_154000000_baseband.wav", 60, 500);
+        Path bits = file(channel, "20261001_120000_9600BPS.bits", 60, 50);
+        assertEquals(2, StorageRetention.purge(mTemp.resolve("recordings"), CUTOFF, Set.of()).deletedFiles());
+        assertFalse(Files.exists(baseband));
+        assertFalse(Files.exists(bits));
+        assertTrue(Files.exists(mp3));
+        assertTrue(Files.exists(wav));
+
+        //Not when the disk is nearly full either
+        assertEquals(0, StorageRetention.purgeOldest(mTemp.resolve("recordings"), 1_000_000, NOW, Set.of())
+            .deletedFiles());
+        assertTrue(Files.exists(mp3));
     }
 
     @Test
@@ -108,7 +128,7 @@ public class StorageRetentionTest
         //Recordings folder pointed at the application root by mistake: the playlist must survive
         Path root = mTemp.resolve("SDRTrunk");
         Path playlist = file(root.resolve("playlist"), "default.xml", 60, 100);
-        Path recording = file(root, "old_call.mp3", 60, 100);
+        Path recording = file(root, "old_baseband.wav", 60, 100);
 
         StorageRetention.Result result = StorageRetention.purge(root, CUTOFF, Set.of(root.resolve("playlist")));
 
@@ -138,9 +158,9 @@ public class StorageRetentionTest
     {
         Path recordings = mTemp.resolve("recordings");
         Path oldest = file(recordings.resolve("Rock-W_9"), "a_baseband.wav", 5, 100);
-        Path second = file(recordings, "b_call.mp3", 4, 100);
+        Path second = file(recordings, "b_baseband.wav", 4, 100);
         Path third = file(recordings.resolve("Raymond-PD_42"), "c_baseband.wav", 3, 100);
-        Path newest = file(recordings, "d_call.mp3", 2, 100);
+        Path newest = file(recordings, "d_baseband.wav", 2, 100);
         Path active = file(recordings.resolve("Raymond-PD_42"), "e_baseband.wav", 0, 100);
         Instant notAfter = NOW.minus(Duration.ofMinutes(10));
 

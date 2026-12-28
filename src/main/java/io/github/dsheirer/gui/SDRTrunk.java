@@ -198,7 +198,6 @@ public class SDRTrunk implements Listener<TunerEvent>
         mStreamActivityRecorder = new StreamActivityRecorder(mDatabaseManager,
             mPlaylistManager.getBroadcastModel().getStreamActivityModel());
         mStreamActivityRecorder.start();
-        mResourceMonitor.setDatabaseSettings(mSettings.getDatabaseSettings());
 
         mAudioStreamingManager = new AudioStreamingManager(mPlaylistManager.getBroadcastModel(), BroadcastFormat.MP3,
             mSettings, mPlaylistManager.getBroadcastModel().getStreamActivityModel());

@@ -216,8 +216,8 @@ public class DatabaseSettingsPage extends SettingsPage
         SettingsSection section = addSection("Age-Off");
         section.addHelp("Age-off rules remove calls and their recording files, decode events, streaming activity " +
             "and web audit log entries automatically (a minute after startup and then every 5 minutes).  Calls in progress are never removed.  Only recordings " +
-            "listed in the call database count toward the size limit.  When the size rule is enabled, the status " +
-            "bar recordings meter shows usage against the size limit.");
+            "listed in the call database count toward the size limit.  Baseband recordings " +
+            "aren't included: they are deleted by Automatic Cleanup on the Storage page.");
 
         mRetentionComboBox.getItems().addAll(RetentionPeriod.values());
         mRetentionComboBox.setValue(mDatabaseSettings.getDuplicateDoNotMonitorRetention());

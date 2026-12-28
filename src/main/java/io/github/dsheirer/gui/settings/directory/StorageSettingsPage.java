@@ -106,8 +106,9 @@ public class StorageSettingsPage extends SettingsPage
                 value -> getRecordingSpinner().getValueFactory().setValue(value));
 
         SettingsSection retention = addSection("Automatic Cleanup");
-        retention.addHelp("Recordings, event logs and application logs older than this are deleted automatically " +
-            "(checked hourly).  Set to 0 to keep them forever.");
+        retention.addHelp("Baseband recordings and event logs older than this are deleted automatically (checked " +
+            "hourly).  Set to 0 to keep them forever.  Call recordings are deleted by the age-off rules on the " +
+            "Database page.  Application logs are kept for 10 days.");
         retention.addRow("Keep files for (days)", getRetentionSpinner())
             .defaultValue(getRetentionSpinner().valueProperty(), DirectorySettings.DEFAULT_RETENTION_DAYS,
                 value -> getRetentionSpinner().getValueFactory().setValue(value));
