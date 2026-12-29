@@ -77,6 +77,7 @@ public class SignalLogService
     private Thread mThread;
     private volatile boolean mStopped;
     private volatile Tuner mTuner;
+    private volatile SurveyEngine mEngine;
     private volatile Status mStatus = new Status(State.OFF, null, null, 0);
 
     /**
@@ -126,7 +127,10 @@ public class SignalLogService
 
     public Status getStatus()
     {
-        return mStatus;
+        Status status = mStatus;
+        SurveyEngine engine = mEngine;
+        String paused = engine != null && status.state() == State.RUNNING ? engine.getPauseReason() : null;
+        return paused != null ? new Status(status.state(), paused, status.tuner(), status.since()) : status;
     }
 
     public synchronized SignalLogConfiguration getConfiguration()
@@ -377,6 +381,7 @@ public class SignalLogService
         long start = System.currentTimeMillis();
         long end = start + Duration.ofHours(configuration.sessionHours()).toMillis();
         mTuner = tuner;
+        mEngine = engine;
         engine.start();
         setStatus(State.RUNNING, null, configuration.tuner(), start);
         mLog.info("Signal log is surveying with tuner " + configuration.tuner());
@@ -394,6 +399,7 @@ public class SignalLogService
             boolean ended = !engine.isRunning();
             engine.stopAndWait(STOP_TIMEOUT_MILLIS);
             mTuner = null;
+            mEngine = null;
             store(session, model);
 
             if(ended && !mStopped)

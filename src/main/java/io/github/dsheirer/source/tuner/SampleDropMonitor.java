@@ -20,6 +20,9 @@
 package io.github.dsheirer.source.tuner;
 
 import java.text.DecimalFormat;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -61,6 +64,9 @@ public class SampleDropMonitor
     //Accumulated deficit that indicates dropped samples, in milliseconds of samples
     static final double THRESHOLD_MILLISECONDS = 20.0;
 
+    //Monitors that detected drops, for work that must give way to the tuners
+    private static final Set<SampleDropMonitor> DROPPING = Collections.newSetFromMap(new WeakHashMap<>());
+
     private final DoubleSupplier mSampleRateSupplier;
     private final Supplier<String> mTunerNameSupplier;
     private boolean mStarted = false;
@@ -77,6 +83,7 @@ public class SampleDropMonitor
     private long mReportStart;
     private double mUnreportedDroppedSamples;
     private long mTotalDroppedSamples;
+    private long mLastDrop;
 
     /**
      * Constructs an instance
@@ -95,6 +102,28 @@ public class SampleDropMonitor
     public long getTotalDroppedSamples()
     {
         return mTotalDroppedSamples;
+    }
+
+    /**
+     * Finds a tuner that dropped samples.  Thread safe.
+     * @param since time in nanoseconds (System.nanoTime())
+     * @param except monitor to leave out, or null
+     * @return name of the tuner, or null when no tuner dropped samples since the time
+     */
+    public static String getDropping(long since, SampleDropMonitor except)
+    {
+        synchronized(DROPPING)
+        {
+            for(SampleDropMonitor monitor: DROPPING)
+            {
+                if(monitor != except && monitor.mLastDrop - since >= 0)
+                {
+                    return monitor.mTunerNameSupplier.get();
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -199,6 +228,12 @@ public class SampleDropMonitor
                 mTotalDroppedSamples += (long)mAccumulatedDeficit;
                 mAccumulatedDeficit = 0.0;
                 mThresholdExceeded = false;
+
+                synchronized(DROPPING)
+                {
+                    mLastDrop = System.nanoTime();
+                    DROPPING.add(this);
+                }
             }
             else
             {

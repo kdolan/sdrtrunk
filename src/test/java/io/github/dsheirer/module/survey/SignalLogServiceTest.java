@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,6 +58,14 @@ class SignalLogServiceTest
     void clearSettings()
     {
         Setting.SIGNAL_LOG_CONFIGURATION.remove();
+        //Not this computer's load
+        SurveyResourceGuard.sTestLoad = () -> SurveyResourceTest.IDLE;
+    }
+
+    @AfterAll
+    static void clearLoad()
+    {
+        SurveyResourceGuard.sTestLoad = null;
     }
 
     /**
@@ -136,8 +145,8 @@ class SignalLogServiceTest
             assertTrue(tuner.isReserved(), service.getStatus().toString());
             assertEquals(SignalLogService.State.RUNNING, service.getStatus().state());
             assertEquals(4, surveyFolders(), "the last two old surveys, the new one, and a folder that isn't a survey");
-            //One dwell of 30 seconds
-            Thread.sleep(36_000);
+            //The wait for a low load, and one dwell of 30 seconds
+            Thread.sleep(50_000);
             service.stop();
 
             assertFalse(tuner.isReserved(), "the tuner is free again");

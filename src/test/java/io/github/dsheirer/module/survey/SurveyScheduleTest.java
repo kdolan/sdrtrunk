@@ -267,6 +267,7 @@ public class SurveyScheduleTest
         configuration.setKeepUnknownBaseband(true);
         SurveyModel model = SurveyModel.create(mFolder.resolve("survey"), configuration);
         SurveyEngine engine = new SurveyEngine(tuner, model);
+        engine.setGuard(new SurveyResourceGuard(() -> SurveyResourceTest.IDLE, 2), 1000, 100);
         CountDownLatch done = new CountDownLatch(1);
         engine.addCompletionListener(e -> done.countDown());
 

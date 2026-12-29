@@ -560,12 +560,13 @@ public class SurveyView extends VBox
         mThresholdSpinner.setTooltip(new Tooltip("Level above the local noise floor that counts as activity"));
         mAnalysisSpinner.setTooltip(new Tooltip("Time each new signal is analyzed to identify it"));
         mConcurrentSpinner.setTooltip(new Tooltip("Signals analyzed at the same time.  Each analysis runs every " +
-            "decoder, so more analyses need more processing."));
+            "decoder, so more analyses need more processing.  A quarter of the processors at most: fewer run, or " +
+            "none, while the computer is busy, so that the channels being decoded come first."));
         mCapturesSpinner.setTooltip(new Tooltip("Signals captured at the same time by a live survey.  Each capture " +
-            "takes a tuner channel and writes its baseband to disk for analysis.  A recording survey captures every " +
+            "takes a tuner channel and holds its baseband in memory until it's analyzed.  A recording survey captures every " +
             "signal: its replay waits for them."));
 
-        mKeepIdentifiedCheckBox.setTooltip(new Tooltip("The survey captures each signal's channel baseband to disk " +
+        mKeepIdentifiedCheckBox.setTooltip(new Tooltip("The survey captures each signal's channel baseband " +
             "while it's on the air and analyzes the captures.  Keeps the captured baseband of the signals that a " +
             "decoder identified, e.g. to decode them again later.  Otherwise it's deleted."));
         mKeepUnknownCheckBox.setTooltip(new Tooltip("Keeps the captured channel baseband of the signals that no " +

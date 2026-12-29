@@ -109,9 +109,9 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     }
 
     /**
-     * Sample drop monitor for this tuner, or null when not supported.  Visible for testing.
+     * Sample drop monitor for this tuner, or null when not supported.
      */
-    SampleDropMonitor getSampleDropMonitor()
+    public SampleDropMonitor getSampleDropMonitor()
     {
         return mSampleDropMonitor;
     }

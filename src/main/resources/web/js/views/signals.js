@@ -144,11 +144,12 @@ export function mount(container, toast, me) {
     const texts = {
       OFF: 'The signal log is off.' + (canConfigure ? '  Choose a tuner in Settings to start it.' : ''),
       WAITING: 'Waiting: ' + (current.message || 'starting'),
-      RUNNING: 'Listening with ' + current.tuner + ' since ' + time(current.since) + '.'
+      RUNNING: current.message ? 'Paused so that the channels being decoded come first: ' + current.message + '.' :
+        'Listening with ' + current.tuner + ' since ' + time(current.since) + '.'
     };
     statusLine.textContent = texts[current.state] + (current.state !== 'OFF' && !current.referenceAvailable ?
       '  Radio Reference isn’t available, so signals can’t be compared with it.' : '');
-    statusLine.className = current.state === 'WAITING' ? 'warning' : 'note';
+    statusLine.className = current.state === 'WAITING' || current.message ? 'warning' : 'note';
   }
 
   function searchText(signal) {

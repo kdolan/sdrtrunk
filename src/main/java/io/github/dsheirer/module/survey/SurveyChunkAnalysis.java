@@ -43,7 +43,7 @@ import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.UnsupportedAudioFileException;
 
 /**
- * Analyzes a captured chunk of a signal's channel baseband from its file, as fast as the processor allows
+ * Analyzes a captured chunk of a signal's channel baseband from memory or its file, as fast as the processor allows
  */
 public final class SurveyChunkAnalysis
 {
@@ -104,7 +104,26 @@ public final class SurveyChunkAnalysis
                                     WidebandSurvey.Result wideband, BooleanSupplier cancelled,
                                     String previousProtocol) throws Exception
     {
-        ChunkSamples chunk = new ChunkSamples(file);
+        return analyze(new ChunkSamples(file), frequency, searchBandwidth, start, wideband, cancelled,
+            previousProtocol);
+    }
+
+    /**
+     * Analyzes a chunk that is in memory
+     */
+    static AnalysisSnapshot analyze(SurveyBuffer.Samples samples, long frequency, double searchBandwidth, long start,
+                                    WidebandSurvey.Result wideband, BooleanSupplier cancelled,
+                                    String previousProtocol) throws Exception
+    {
+        ChunkSamples chunk = new ChunkSamples(null);
+        chunk.mSamples = samples;
+        return analyze(chunk, frequency, searchBandwidth, start, wideband, cancelled, previousProtocol);
+    }
+
+    private static AnalysisSnapshot analyze(ChunkSamples chunk, long frequency, double searchBandwidth, long start,
+                                            WidebandSurvey.Result wideband, BooleanSupplier cancelled,
+                                            String previousProtocol) throws Exception
+    {
         chunk.mPreviousProtocol = previousProtocol;
         AnalysisSnapshot centered = analyzePass(chunk, frequency, 0, start, wideband, cancelled);
 
@@ -270,6 +289,8 @@ public final class SurveyChunkAnalysis
         //Four MiB per analysis covers ten seconds of complex floats at 50 ksps.
         private static final int MAX_FRAMES = 4 * 1024 * 1024 / (2 * Float.BYTES);
         private final Path mFile;
+        //Samples in memory, instead of the file
+        private SurveyBuffer.Samples mSamples;
         private final boolean mStaged = Boolean.getBoolean("sdrtrunk.survey.staged");
         private String mPreviousProtocol;
         private final boolean mAllowReplay;
@@ -299,7 +320,7 @@ public final class SurveyChunkAnalysis
             if(!mCached)
             {
                 mBlocks.clear();
-                mAudio = AudioSystem.getAudioInputStream(mFile.toFile());
+                mAudio = mSamples != null ? mSamples.open() : AudioSystem.getAudioInputStream(mFile.toFile());
                 mSampleRate = mAudio.getFormat().getSampleRate();
                 long frames = mAudio.getFrameLength();
                 mCacheable = mAllowReplay && frames >= 0 && frames <= MAX_FRAMES &&

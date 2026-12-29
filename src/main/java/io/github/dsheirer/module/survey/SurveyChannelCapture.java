@@ -22,7 +22,6 @@ package io.github.dsheirer.module.survey;
 import io.github.dsheirer.buffer.INativeBuffer;
 import io.github.dsheirer.module.analyze.LiveSignalAnalysis;
 import io.github.dsheirer.module.analyze.WidebandSurvey;
-import io.github.dsheirer.record.wave.WaveWriter;
 import io.github.dsheirer.sample.Listener;
 import io.github.dsheirer.sample.ConversionUtils;
 import io.github.dsheirer.sample.complex.ComplexSamples;
@@ -31,7 +30,6 @@ import io.github.dsheirer.source.tuner.TunerController;
 import io.github.dsheirer.source.tuner.channel.TunerChannel;
 import io.github.dsheirer.source.tuner.channel.TunerChannelSource;
 import io.github.dsheirer.util.ThreadPool;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -39,20 +37,21 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
-import javax.sound.sampled.AudioFormat;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Captures a signal's channel baseband to disk while the signal is on the air, so that the survey analyzes every
- * transmission it detects, however short, from the files instead of a live time slice.  The channel is the same
+ * Captures a signal's channel baseband to memory while the signal is on the air, so that the survey analyzes every
+ * transmission it detects, however short, from the captures instead of a live time slice.  The channel is the same
  * unfiltered 50 kHz channel that the signal analyzer uses.
  *
- * Only on-air samples are written, and the transmissions follow each other in a chunk file until the chunk holds the
+ * Only on-air samples are written, and the transmissions follow each other in a chunk until the chunk holds the
  * chunk length of signal.  The last second before the signal is reported on the air is kept in memory and written
  * first, so that the detection delay doesn't cut the start of each transmission.  The transmission that started the
  * capture began before the capture's channel did: its start comes from the tuner samples that the survey keeps, see
@@ -79,6 +78,7 @@ public class SurveyChannelCapture
     private final Tuner mTuner;
     private final long mFrequency;
     private final Path mSurveyFolder;
+    private final SurveyBuffer mBuffer;
     private final long mTimeOffset;
     private final long mChunkMillis;
     private final Deque<ComplexSamples> mLeadIn = new ArrayDeque<>();
@@ -93,8 +93,9 @@ public class SurveyChannelCapture
     //Start of the transmission that started the capture, until it's joined to the channel's samples
     private volatile SurveyPreTrigger.Segment mPreTrigger;
     private boolean mEnded;
-    private WaveWriter mWriter;
-    private Path mFile;
+    //Chunk being captured, or null
+    private byte[] mData;
+    private int mDataLength;
     private long mChunkStart;
     private long mChunkSamples;
     private long mPendingBytes;
@@ -105,11 +106,11 @@ public class SurveyChannelCapture
     private Listener<INativeBuffer> mWidebandListener;
 
     /**
-     * A finished chunk file
-     * @param file of the chunk
+     * A finished chunk, in the survey's buffer
+     * @param file that the chunk becomes if the survey keeps it
      * @param start time of its first sample, in milliseconds since the epoch
      * @param durationMillis of signal in the chunk
-     * @param bytes of the file
+     * @param bytes of the chunk
      * @param sampleRate of the chunk
      */
     public record Chunk(Path file, long start, long durationMillis, long bytes, double sampleRate)
@@ -124,9 +125,12 @@ public class SurveyChannelCapture
      * @param timeOffset added to the samples' time for the chunk times, e.g. to give a recording replayed in real time
      * its own time
      * @param chunkMillis of signal in each chunk
+     * @param buffer that takes the finished chunks
      */
-    public SurveyChannelCapture(Tuner tuner, long frequency, Path surveyFolder, long timeOffset, long chunkMillis)
+    SurveyChannelCapture(Tuner tuner, long frequency, Path surveyFolder, long timeOffset, long chunkMillis,
+                         SurveyBuffer buffer)
     {
+        mBuffer = buffer;
         mTuner = tuner;
         mFrequency = frequency;
         mSurveyFolder = surveyFolder;
@@ -180,7 +184,6 @@ public class SurveyChannelCapture
             source = mTuner.getChannelSourceManager().getSource(new TunerChannel(mFrequency,
                 LiveSignalAnalysis.CHANNEL_BANDWIDTH), LiveSignalAnalysis.CHANNEL_SPECIFICATION,
                 "sdrtrunk survey capture");
-            Files.createDirectories(mSurveyFolder.resolve(FOLDER));
         }
         catch(Exception e)
         {
@@ -241,7 +244,7 @@ public class SurveyChannelCapture
     }
 
     /**
-     * Bytes written to the chunk being captured
+     * Bytes of the chunk being captured
      */
     public synchronized long getPendingBytes()
     {
@@ -397,28 +400,28 @@ public class SurveyChannelCapture
      */
     private void write(ComplexSamples samples)
     {
-        try
+        if(mData == null)
         {
-            if(mWriter == null)
-            {
-                //The samples' time: a recording replayed as fast as possible is ahead of the clock
-                mChunkStart = getTime(samples) + mTimeOffset;
-                mFile = getChunkFile(mSurveyFolder.resolve(FOLDER), mFrequency, mChunkStart);
-                mWriter = new WaveWriter(new AudioFormat((float)mSampleRate, 16, 2, true, false), mFile);
-                mChunkSamples = 0;
-                mPendingBytes = WAVE_HEADER_BYTES;
-            }
+            //The samples' time: a recording replayed as fast as possible is ahead of the clock
+            mChunkStart = getTime(samples) + mTimeOffset;
+            //One buffer more than the chunk, which ends with the buffer that completes it
+            mData = new byte[(int)estimateBytes(mChunkMillis) + samples.i().length * BYTES_PER_SAMPLE];
+            mDataLength = 0;
+            mChunkSamples = 0;
+            mPendingBytes = WAVE_HEADER_BYTES;
+        }
 
-            mWriter.writeData(ConversionUtils.convertToSigned16BitSamples(samples));
-            mChunkSamples += samples.i().length;
-            mPendingBytes += (long)samples.i().length * BYTES_PER_SAMPLE;
-        }
-        catch(IOException e)
+        byte[] data = ConversionUtils.convertToSigned16BitSamples(samples).array();
+
+        if(mDataLength + data.length > mData.length)
         {
-            mLog.error("Unable to write the survey capture at " + mFrequency + " - stopping it", e);
-            mEnded = true;
-            abandonChunk();
+            mData = Arrays.copyOf(mData, Math.max(mDataLength + data.length, mData.length * 3 / 2));
         }
+
+        System.arraycopy(data, 0, mData, mDataLength, data.length);
+        mDataLength += data.length;
+        mChunkSamples += samples.i().length;
+        mPendingBytes += (long)samples.i().length * BYTES_PER_SAMPLE;
     }
 
     /**
@@ -430,11 +433,16 @@ public class SurveyChannelCapture
      */
     static Path getChunkFile(Path folder, long frequency, long start)
     {
+        return getChunkFile(folder, frequency, start, Files::exists);
+    }
+
+    private static Path getChunkFile(Path folder, long frequency, long start, Predicate<Path> exists)
+    {
         String base = "RF_" + frequency + "_" +
             LocalDateTime.ofInstant(Instant.ofEpochMilli(start), ZoneId.systemDefault()).format(FILE_TIME);
         Path file = folder.resolve(base + ".wav");
 
-        for(int x = 2; Files.exists(file); x++)
+        for(int x = 2; exists.test(file); x++)
         {
             file = folder.resolve(base + "_" + x + ".wav");
         }
@@ -447,48 +455,18 @@ public class SurveyChannelCapture
      */
     private void closeChunk()
     {
-        if(mWriter == null)
+        if(mData == null)
         {
             return;
         }
 
-        try
-        {
-            mWriter.close();
-            mChunks.add(new Chunk(mFile, mChunkStart, Math.round(mChunkSamples / mSampleRate * 1000.0),
-                mPendingBytes, mSampleRate));
-        }
-        catch(IOException e)
-        {
-            mLog.error("Unable to close the survey capture " + mFile, e);
-        }
-
-        mWriter = null;
-        mFile = null;
+        Path file = getChunkFile(mSurveyFolder.resolve(FOLDER), mFrequency, mChunkStart,
+            existing -> mBuffer.contains(existing) || Files.exists(existing));
+        mBuffer.add(file, new SurveyBuffer.Samples(Arrays.copyOf(mData, mDataLength), mSampleRate));
+        mChunks.add(new Chunk(file, mChunkStart, Math.round(mChunkSamples / mSampleRate * 1000.0), mPendingBytes,
+            mSampleRate));
+        mData = null;
         mPendingBytes = 0;
-    }
-
-    /**
-     * Closes and deletes the chunk being written.  Called while synchronized.
-     */
-    private void abandonChunk()
-    {
-        if(mWriter != null)
-        {
-            try
-            {
-                mWriter.close();
-                Files.deleteIfExists(mFile);
-            }
-            catch(IOException e)
-            {
-                mLog.debug("Unable to remove the survey capture " + mFile, e);
-            }
-
-            mWriter = null;
-            mFile = null;
-            mPendingBytes = 0;
-        }
     }
 
     /**

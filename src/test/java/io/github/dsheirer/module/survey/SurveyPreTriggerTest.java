@@ -184,6 +184,7 @@ public class SurveyPreTriggerTest
         settings.getTunerSettings().setChannelizerType(channelizer);
         RecordingTuner tuner = new SurveyManager(null, settings, null).createPlaybackTuner(file, null);
         SurveyEngine engine = new SurveyEngine(tuner, model);
+        engine.setGuard(new SurveyResourceGuard(() -> SurveyResourceTest.IDLE, 2), 1000, 100);
         engine.setRecording("Test", START);
         SurveyReplayPacer pacer = engine.setFastReplay(5_000);
         tuner.getTunerController().setFastPlayOnce(engine::sourceEnded, pacer, START);

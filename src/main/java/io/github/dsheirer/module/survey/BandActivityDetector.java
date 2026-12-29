@@ -189,6 +189,14 @@ public class BandActivityDetector
     }
 
     /**
+     * Width of a spectrum bin in Hertz
+     */
+    public double getResolution()
+    {
+        return mBinHz;
+    }
+
+    /**
      * Time of samples processed, in milliseconds
      */
     public long getElapsedMillis()
