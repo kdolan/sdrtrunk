@@ -20,6 +20,7 @@
 package io.github.dsheirer.audio.broadcast;
 
 import io.github.dsheirer.sample.Listener;
+import javafx.application.Platform;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import org.slf4j.Logger;
@@ -33,8 +34,13 @@ public abstract class AbstractAudioBroadcaster<T extends BroadcastConfiguration>
     private final static Logger mLog = LoggerFactory.getLogger(AbstractAudioBroadcaster.class);
     private Listener<BroadcastEvent> mBroadcastEventListener;
     private T mBroadcastConfiguration;
-    protected ObjectProperty<BroadcastState> mBroadcastState = new SimpleObjectProperty<>(BroadcastState.READY);
-    protected ObjectProperty<BroadcastState> mLastBadBroadcastState = new SimpleObjectProperty<>();
+    //The list of streams observes the properties, and changing them on two threads at once corrupts it.  So the state
+    //itself is kept here, for any thread, and the properties follow it on the JavaFX thread.
+    private static final Object PROPERTY_LOCK = new Object();
+    private volatile BroadcastState mState = BroadcastState.READY;
+    private volatile BroadcastState mLastBadState;
+    private final ObjectProperty<BroadcastState> mBroadcastState = new SimpleObjectProperty<>(BroadcastState.READY);
+    private final ObjectProperty<BroadcastState> mLastBadBroadcastState = new SimpleObjectProperty<>();
     protected int mStreamedAudioCount = 0;
     protected int mDuplicateRejectedAudioCount = 0;
     protected int mErrorAudioCount = 0;
@@ -70,7 +76,7 @@ public abstract class AbstractAudioBroadcaster<T extends BroadcastConfiguration>
      */
     public BroadcastState getBroadcastState()
     {
-        return mBroadcastState.get();
+        return mState;
     }
 
     /**
@@ -80,14 +86,46 @@ public abstract class AbstractAudioBroadcaster<T extends BroadcastConfiguration>
     {
         if(broadcastState == BroadcastState.CONNECTED)
         {
-            mLastBadBroadcastState.setValue(null);
+            mLastBadState = null;
         }
         else if(broadcastState.isErrorState() || broadcastState.isWarningState())
         {
-            mLastBadBroadcastState.setValue(broadcastState);
+            mLastBadState = broadcastState;
         }
-        mBroadcastState.setValue(broadcastState);
+
+        mState = broadcastState;
+        updateProperties();
         broadcast(new BroadcastEvent(this, BroadcastEvent.Event.BROADCASTER_STATE_CHANGE));
+    }
+
+    /**
+     * Shows the state in the observable properties: on the JavaFX thread, or on this thread when there isn't one
+     */
+    private void updateProperties()
+    {
+        if(!Platform.isFxApplicationThread())
+        {
+            try
+            {
+                Platform.runLater(this::applyProperties);
+                return;
+            }
+            catch(IllegalStateException e)
+            {
+                //JavaFX isn't running
+            }
+        }
+
+        applyProperties();
+    }
+
+    private void applyProperties()
+    {
+        synchronized(PROPERTY_LOCK)
+        {
+            mLastBadBroadcastState.setValue(mLastBadState);
+            mBroadcastState.setValue(mState);
+        }
     }
 
     /**
@@ -95,7 +133,7 @@ public abstract class AbstractAudioBroadcaster<T extends BroadcastConfiguration>
      */
     public BroadcastState getLastBadBroadcastState()
     {
-        return mLastBadBroadcastState.get();
+        return mLastBadState;
     }
 
     /**

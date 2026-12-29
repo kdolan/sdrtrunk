@@ -823,7 +823,15 @@ public class RdioScannerBroadcaster extends AbstractAudioBroadcaster<RdioScanner
         @Override
         public void run()
         {
-            processRecordingQueue();
+            try
+            {
+                processRecordingQueue();
+            }
+            catch(Throwable t)
+            {
+                //Otherwise the scheduler ends this task, and the stream uploads nothing until it's restarted
+                mLog.error("Error processing the Rdio Scanner upload queue", t);
+            }
         }
     }
 

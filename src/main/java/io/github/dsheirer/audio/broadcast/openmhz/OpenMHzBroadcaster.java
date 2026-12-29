@@ -725,7 +725,15 @@ import org.slf4j.LoggerFactory;
          @Override
          public void run()
          {
-             processRecordingQueue();
+             try
+             {
+                 processRecordingQueue();
+             }
+             catch(Throwable t)
+             {
+                 //Otherwise the scheduler ends this task, and the stream uploads nothing until it's restarted
+                 mLog.error("Error processing the OpenMHz upload queue", t);
+             }
          }
      }
 

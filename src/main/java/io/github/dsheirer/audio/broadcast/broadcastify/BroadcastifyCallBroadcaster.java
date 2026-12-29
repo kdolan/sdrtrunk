@@ -167,14 +167,21 @@ public class BroadcastifyCallBroadcaster extends AbstractAudioBroadcaster<Broadc
         @Override
         public void run()
         {
-            String response = testConnection(getBroadcastConfiguration());
-            if(response != null && response.toLowerCase().startsWith("ok"))
+            try
             {
-                mLog.info("Broadcastify Calls keep-alive success");
+                String response = testConnection(getBroadcastConfiguration());
+                if(response != null && response.toLowerCase().startsWith("ok"))
+                {
+                    mLog.info("Broadcastify Calls keep-alive success");
+                }
+                else
+                {
+                    mLog.info("Broadcastify Calls keep-alive failure");
+                }
             }
-            else
+            catch(Throwable t)
             {
-                mLog.info("Broadcastify Calls keep-alive failure");
+                mLog.error("Error during the Broadcastify Calls keep-alive", t);
             }
         }
     }
@@ -699,7 +706,15 @@ public class BroadcastifyCallBroadcaster extends AbstractAudioBroadcaster<Broadc
         @Override
         public void run()
         {
-            processRecordingQueue();
+            try
+            {
+                processRecordingQueue();
+            }
+            catch(Throwable t)
+            {
+                //Otherwise the scheduler ends this task, and the stream uploads nothing until it's restarted
+                mLog.error("Error processing the Broadcastify Calls upload queue", t);
+            }
         }
     }
 
