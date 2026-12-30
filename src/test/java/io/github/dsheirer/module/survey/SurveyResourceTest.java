@@ -281,6 +281,25 @@ class SurveyResourceTest
         assertNull(engine.getPauseReason());
     }
 
+    /**
+     * Test: a survey that can't start says why, and is over
+     */
+    @Test
+    void busyTunerIsReported() throws Exception
+    {
+        RetuningTuner tuner = tuner();
+        assertTrue(tuner.reserve("Something else"));
+        SurveyModel model = model(false);
+        SurveyEngine engine = new SurveyEngine(tuner, model);
+        AtomicReference<SurveyEngine> ended = new AtomicReference<>();
+        engine.addCompletionListener(ended::set);
+        engine.start();
+        await("ended", () -> !engine.isRunning());
+        assertEquals(engine, ended.get(), "The survey manager is told");
+        assertEquals(SurveyResults.State.ERROR, model.getResults().getState());
+        assertTrue(model.getResults().getStateMessage().contains("Something else"), model.getResults().getStateMessage());
+    }
+
     @Test
     void keptSignalsAreWrittenToDisk() throws Exception
     {

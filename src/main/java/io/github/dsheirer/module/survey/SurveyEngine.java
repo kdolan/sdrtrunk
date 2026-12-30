@@ -538,6 +538,11 @@ public class SurveyEngine
         SurveyResults.State endState = SurveyResults.State.STOPPED;
         String endMessage = "Stopped";
 
+        if(mGuard == null)
+        {
+            mGuard = new SurveyResourceGuard(controller != null ? controller.getSampleDropMonitor() : null);
+        }
+
         try
         {
             if(controller == null)
@@ -562,12 +567,6 @@ public class SurveyEngine
             }
 
             reserved = true;
-
-            if(mGuard == null)
-            {
-                mGuard = new SurveyResourceGuard(controller.getSampleDropMonitor());
-            }
-
             mGuard.start();
             mNextPause = mPauseMillis;
             int threads = Math.clamp(mConfiguration.getMaxConcurrentAnalyses(), 1, mGuard.getMaximumWorkers());
@@ -736,8 +735,17 @@ public class SurveyEngine
         }
         finally
         {
-            stopAnalyses();
-            finishCaptures();
+            try
+            {
+                stopAnalyses();
+                finishCaptures();
+            }
+            catch(RuntimeException e)
+            {
+                //The survey must release its tuner and tell that it ended, whatever happens
+                mLog.error("Error while ending the survey", e);
+            }
+
             mDetector = null;
 
             if(mPacer != null)
@@ -767,24 +775,33 @@ public class SurveyEngine
             mPauseReason = null;
             mBuffer.clear();
 
-            if(mGuard != null)
-            {
-                mGuard.close();
-            }
+            mGuard.close();
 
             if(reserved)
             {
                 mTuner.release(RESERVATION);
             }
 
-            long time = now();
-            long usage = mDiskBudget.measure();
-            mModel.updateSurvey(results -> {
-                results.setEndTime(time);
-                results.setDiskUsageBytes(usage);
-            });
-            mModel.setState(endState, mStatusPrefix + endMessage);
-            mModel.save();
+            try
+            {
+                long time = now();
+                long usage = mDiskBudget.measure();
+                mModel.updateSurvey(results -> {
+                    results.setEndTime(time);
+                    results.setDiskUsageBytes(usage);
+                });
+                mModel.setState(endState, mStatusPrefix + endMessage);
+                mModel.save();
+            }
+            catch(RuntimeException e)
+            {
+                mLog.error("Error while saving the survey", e);
+            }
+
+            if(endState == SurveyResults.State.ERROR)
+            {
+                mLog.warn("The survey ended: " + endMessage);
+            }
 
             for(Listener<SurveyEngine> listener: mCompletionListeners)
             {
