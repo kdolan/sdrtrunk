@@ -31,12 +31,12 @@ import io.github.dsheirer.source.tuner.manager.PolyphaseChannelSourceManager;
 /**
  * Tuner that delivers the samples of a band in real time, for tests of surveys that retune
  */
-class RetuningTuner extends Tuner
+public class RetuningTuner extends Tuner
 {
     /**
      * Samples of the band
      */
-    interface Band
+    public interface Band
     {
         /**
          * Fills the buffer
@@ -47,10 +47,18 @@ class RetuningTuner extends Tuner
         void read(long center, long position, float[] samples);
     }
 
-    RetuningTuner(int sampleRate, long frequency, Band band) throws SourceException
+    public RetuningTuner(int sampleRate, long frequency, Band band) throws SourceException
     {
         super(new Controller(sampleRate, frequency, band), new LoggingTunerErrorListener());
         setChannelSourceManager(new PolyphaseChannelSourceManager(getTunerController()));
+    }
+
+    /**
+     * Stops delivering samples without an error, like a tuner on a USB hub that hangs
+     */
+    public void hang()
+    {
+        ((Controller)getTunerController()).mHanging = true;
     }
 
     @Override
@@ -96,6 +104,7 @@ class RetuningTuner extends Tuner
         private final Band mBand;
         private volatile long mCenter;
         private volatile boolean mRunning;
+        private volatile boolean mHanging;
 
         private Controller(int sampleRate, long frequency, Band band) throws SourceException
         {
@@ -144,7 +153,10 @@ class RetuningTuner extends Tuner
                     }
                 }
 
-                broadcast(new FloatNativeBuffer(samples, time, mRate / 1000.0f));
+                if(!mHanging)
+                {
+                    broadcast(new FloatNativeBuffer(samples, time, mRate / 1000.0f));
+                }
             }
         }
 

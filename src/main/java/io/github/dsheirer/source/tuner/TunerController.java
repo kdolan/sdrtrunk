@@ -70,6 +70,7 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     protected TunerFrequencyErrorManager mTunerFrequencyErrorManager;
     private final SampleDropMonitor mSampleDropMonitor;
     private volatile String mSampleDropMonitorTunerName;
+    private volatile long mLastSamples = System.nanoTime();
 
     /**
      * Abstract tuner controller class.  The tuner controller manages frequency bandwidth and currently tuned channels
@@ -684,6 +685,11 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
 
         try
         {
+            if(!mNativeBufferBroadcaster.hasListeners())
+            {
+                mLastSamples = System.nanoTime();
+            }
+
             //Tuners stop the sample stream when the last listener is removed and start it again for the first
             //listener, so the time the stream was stopped isn't dropped samples.
             if(mSampleDropMonitor != null && !mNativeBufferBroadcaster.hasListeners())
@@ -740,10 +746,22 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     }
 
     /**
+     * Time that the tuner delivered no samples although it should.  Doesn't take the listener lock, which a device that
+     * hangs can hold.
+     * @return milliseconds, or 0 when nothing uses the tuner's samples
+     */
+    public long getMillisWithoutSamples()
+    {
+        return mNativeBufferBroadcaster.hasListeners() ? (System.nanoTime() - mLastSamples) / 1_000_000 : 0;
+    }
+
+    /**
      * Broadcasts the buffer to any registered listeners
      */
     protected void broadcast(INativeBuffer complexSamples)
     {
+        mLastSamples = System.nanoTime();
+
         if(mSampleDropMonitor != null)
         {
             mSampleDropMonitor.process(complexSamples.sampleCount());

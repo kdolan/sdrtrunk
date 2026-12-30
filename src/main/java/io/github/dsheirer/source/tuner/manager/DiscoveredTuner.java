@@ -286,6 +286,22 @@ public abstract class DiscoveredTuner implements ITunerErrorListener
         setTunerStatus(TunerStatus.ERROR);
     }
 
+    /**
+     * Takes a tuner that doesn't work any more out of use, without stopping it.  The caller stops it.
+     * @param tuner to take out of use
+     * @return true if it was in use
+     */
+    synchronized boolean detachTuner(Tuner tuner)
+    {
+        if(tuner != null && mTuner == tuner)
+        {
+            mTuner = null;
+            return true;
+        }
+
+        return false;
+    }
+
     @Override
     public void tunerRemoved()
     {

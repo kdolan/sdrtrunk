@@ -55,13 +55,17 @@ import io.github.dsheirer.source.config.SourceConfigTunerMultipleFrequency;
 import io.github.dsheirer.source.tuner.channel.MultiFrequencyTunerChannelSource;
 import io.github.dsheirer.source.tuner.channel.TunerChannelSource;
 import io.github.dsheirer.source.tuner.manager.ChannelSourceProvider;
+import io.github.dsheirer.source.tuner.manager.TunerAvailableNotification;
+import io.github.dsheirer.source.tuner.manager.TunerFailedNotification;
 import io.github.dsheirer.source.tuner.manager.TunerReconnectedNotification;
 import io.github.dsheirer.util.ThreadPool;
 import java.awt.GraphicsEnvironment;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledFuture;
@@ -103,6 +107,8 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
     private List<ScheduledFuture<?>> mDelayedChannelStartTasks = new ArrayList<>();
     //Channels stopped because their tuner stopped, with the time they stopped, so they can restart if it reconnects
     private final Map<Channel,Long> mTunerStoppedChannels = new ConcurrentHashMap<>();
+    //Channels that no tuner can source, which start when a tuner is available again
+    private final Set<Channel> mWaitingChannels = ConcurrentHashMap.newKeySet();
     //A removed tuner's channels stop within milliseconds of the removal, before or after it depending on listener order
     static final long TUNER_STOP_WINDOW_MS = 2000;
 
@@ -358,6 +364,7 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
             event.getEvent() == ChannelEvent.Event.REQUEST_DISABLE || event.getEvent() == ChannelEvent.Event.NOTIFICATION_DELETE))
         {
             mTunerStoppedChannels.remove(channel);
+            mWaitingChannels.remove(channel);
         }
 
         switch(event.getEvent())
@@ -371,6 +378,11 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
                     }
                     catch(ChannelException ce)
                     {
+                        if(channel.isAutoStart() && usesTuner(channel))
+                        {
+                            mWaitingChannels.add(channel);
+                        }
+
                         if(channel.getSourceConfiguration() instanceof SourceConfigTuner)
                         {
                             long frequency = ((SourceConfigTuner)channel.getSourceConfiguration()).getFrequency();
@@ -543,9 +555,117 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
             catch(ChannelException ce)
             {
                 mLog.warn("Unable to restart channel [" + channel.getName() + "] - " + ce.getMessage());
+                mWaitingChannels.add(channel);
             }
         }
+
+        tunerAvailable(new TunerAvailableNotification(notification.tunerId()));
     }
+
+    /**
+     * Restarts the channels of a tuner that failed on the other tuners.  When the failed tuner had more channels than are
+     * still running, the running channels make way, so that the other tuners can tune to where most channels are.
+     */
+    @Subscribe
+    public void tunerFailed(TunerFailedNotification notification)
+    {
+        List<Channel> stopped = new ArrayList<>();
+
+        for(Map.Entry<Channel,Long> entry: new ArrayList<>(mTunerStoppedChannels.entrySet()))
+        {
+            if(entry.getValue() >= notification.failedTimestamp() && mTunerStoppedChannels.remove(entry.getKey()) != null)
+            {
+                stopped.add(entry.getKey());
+            }
+        }
+
+        if(stopped.isEmpty())
+        {
+            return;
+        }
+
+        stopped.sort(START_ORDER);
+        List<Channel> running = getProcessingChannels().stream()
+            .filter(channel -> !channel.isTrafficChannel() && usesTuner(channel)).sorted(START_ORDER).toList();
+
+        if(stopped.size() > running.size())
+        {
+            for(Channel channel: running)
+            {
+                try
+                {
+                    stop(channel);
+                    stopped.add(channel);
+                }
+                catch(ChannelException ce)
+                {
+                    mLog.error("Error stopping channel [" + channel + "]", ce);
+                }
+            }
+        }
+
+        startOrWait(stopped, "after tuner [" + notification.tunerId() + "] failed");
+    }
+
+    /**
+     * Starts the channels that wait for a tuner
+     */
+    @Subscribe
+    public void tunerAvailable(TunerAvailableNotification notification)
+    {
+        List<Channel> waiting = new ArrayList<>(mWaitingChannels);
+        waiting.sort(START_ORDER);
+        startOrWait(waiting, "with tuner [" + notification.tunerId() + "] available");
+    }
+
+    private void startOrWait(List<Channel> channels, String reason)
+    {
+        List<String> waiting = new ArrayList<>();
+
+        for(Channel channel: channels)
+        {
+            mWaitingChannels.remove(channel);
+
+            try
+            {
+                start(channel);
+            }
+            catch(ChannelException ce)
+            {
+                mWaitingChannels.add(channel);
+                waiting.add(channel.getName());
+            }
+            catch(RuntimeException e)
+            {
+                mLog.error("Error restarting channel [" + channel.getName() + "]", e);
+                mWaitingChannels.add(channel);
+                waiting.add(channel.getName());
+            }
+        }
+
+        if(!channels.isEmpty())
+        {
+            mLog.warn("Restarted " + (channels.size() - waiting.size()) + " of " + channels.size() + " channels " + reason +
+                (waiting.isEmpty() ? "" : ".  Waiting for a tuner: " + waiting));
+        }
+    }
+
+    /**
+     * Channels that wait for a tuner
+     */
+    Set<Channel> getWaitingChannels()
+    {
+        return Set.copyOf(mWaitingChannels);
+    }
+
+    private static boolean usesTuner(Channel channel)
+    {
+        return channel.getSourceConfiguration() instanceof SourceConfigTuner ||
+            channel.getSourceConfiguration() instanceof SourceConfigTunerMultipleFrequency;
+    }
+
+    private static final Comparator<Channel> START_ORDER = Comparator.comparingInt(channel ->
+        channel.isAutoStart() && channel.getAutoStartOrder() != null ? channel.getAutoStartOrder() : Integer.MAX_VALUE);
 
     /**
      * Removes and returns the entries that stopped when a tuner was removed: within TUNER_STOP_WINDOW_MS of the

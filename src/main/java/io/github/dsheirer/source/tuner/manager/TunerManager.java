@@ -82,6 +82,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener, ChannelSour
      */
     private static final int LIBUSB_ERROR_OTHER = -99;
     private final HotplugEventSupport mHotplugEventSupport = new HotplugEventSupport();
+    private final TunerWatchdog mWatchdog;
     private boolean mLibUsbAvailable = false;
     private SDRplay mSDRplay;
     private volatile boolean mStopping = false;
@@ -97,6 +98,17 @@ public class TunerManager implements IDiscoveredTunerStatusListener, ChannelSour
         mSettings = settings;
         mTunerConfigurationManager = new TunerConfigurationManager(settings);
         mDiscoveredTunerModel = new DiscoveredTunerModel(mTunerConfigurationManager);
+        mWatchdog = new TunerWatchdog(mDiscoveredTunerModel::getDiscoveredTuners, TunerManager::isWatched,
+            MyEventBus.getGlobalEventBus()::post);
+    }
+
+    /**
+     * Indicates if the tuner is a USB device of its own
+     */
+    private static boolean isWatched(DiscoveredTuner tuner)
+    {
+        return tuner instanceof DiscoveredUSBTuner || (tuner instanceof DiscoveredRspTuner<?> rsp &&
+            rsp.getModel() != RspModel.RSPDUO);
     }
 
     /**
@@ -121,6 +133,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener, ChannelSour
     public void start()
     {
         mLog.info("Discovering tuners ...");
+        mWatchdog.start();
 
         try
         {
@@ -156,6 +169,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener, ChannelSour
     {
         //Cancel any pending RSP reconnect so that no tuner is re-added during shutdown
         mStopping = true;
+        mWatchdog.stop();
 
         //Stop hotplug detection first so that no tuner is added or removed while the tuners are released
         mHotplugEventSupport.stop();
@@ -308,6 +322,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener, ChannelSour
         if(!mDiscoveredTunerModel.hasUsbTuner(discoveredUSBTuner.getBus(), discoveredUSBTuner.getPortAddress()))
         {
             startAndConfigureTuner(discoveredUSBTuner);
+            mWatchdog.added(discoveredUSBTuner);
         }
     }
 
@@ -688,6 +703,11 @@ public class TunerManager implements IDiscoveredTunerStatusListener, ChannelSour
             discoveredTuner.start();
         }
 
+        if(!mStopping)
+        {
+            mWatchdog.statusChanged(discoveredTuner, current);
+        }
+
         //An RSP that resets on USB is usable again within seconds, but the API only reports it as removed.
         //ponytail: RSPduo is excluded because its master and slave tuners are removed and re-added as a pair.
         //ponytail: no cap on repeat reconnects.  A radio that fails every time it starts streaming cycles every ~5 s
@@ -1021,6 +1041,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener, ChannelSour
                 if(removed != null)
                 {
                     mLog.info("Tuner Unplugged: " + removed.getId());
+                    mWatchdog.removed(removed);
                     //A PlutoSDR's port 2 tuner isn't a USB tuner of its own: remove it with port 1
                     updatePlutoPort2(removed);
                 }
