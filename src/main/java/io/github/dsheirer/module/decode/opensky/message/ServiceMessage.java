@@ -22,11 +22,11 @@ import io.github.dsheirer.bits.CorrectedBinaryMessage;
 import io.github.dsheirer.bits.IntField;
 
 /**
- * Message to a registered unit.  Only the sign off is understood: the network then disconnects the unit's data link.
+ * Message to a registered unit.  The sign off, after which the network disconnects the unit's data link, and the unit's
+ * talkgroup sets are understood.
  */
-public class ServiceMessage extends OpenSkyLinkMessage
+public class ServiceMessage extends ServicePayload
 {
-    static final int OPCODE = 0x000B;
     static final int TAG_REGISTRATION = 0x67;
     static final int TAG_SERVICE = 0x68;
     /** Follows a registration accept */
@@ -39,7 +39,7 @@ public class ServiceMessage extends OpenSkyLinkMessage
 
     ServiceMessage(CorrectedBinaryMessage message)
     {
-        super(message);
+        super(message, 8 * HEADER_OCTETS);
     }
 
     static boolean isValid(CorrectedBinaryMessage message)
@@ -58,12 +58,36 @@ public class ServiceMessage extends OpenSkyLinkMessage
      */
     public boolean isSignOff()
     {
-        return getType() == TYPE_SIGN_OFF;
+        return getServiceType() == ServiceType.DEREGISTRATION_ACKNOWLEDGE;
+    }
+
+    /**
+     * Sequence number, 0 to 255, or -1 if the message doesn't have one.  It increases by one for each of these messages to
+     * the unit, and is the same when a message is repeated.  This is inferred.
+     */
+    public int getSequence()
+    {
+        ServiceType type = getServiceType();
+
+        if(getServiceOctets() < 4)
+        {
+            return -1;
+        }
+
+        return hasProfile() || type == ServiceType.NETWORK_NEGATIVE_ACKNOWLEDGE || type == ServiceType.PRESENCE ||
+            type.isEmergency() || type.isAlert() || type.isCall() ?
+            getServiceInt(SEQUENCE) : -1;
     }
 
     @Override
     public String toString()
     {
-        return isSignOff() ? "SIGN OFF" : String.format("SERVICE MESSAGE TYPE:%02X", getType());
+        if(isSignOff())
+        {
+            return "SIGN OFF";
+        }
+
+        String label = getServiceType() == ServiceType.UNKNOWN ? "" : " " + getServiceType();
+        return String.format("SERVICE MESSAGE TYPE:%02X", getType()) + label + describeService();
     }
 }

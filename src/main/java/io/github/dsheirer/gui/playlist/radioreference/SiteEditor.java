@@ -27,6 +27,7 @@ import io.github.dsheirer.eventbus.MyEventBus;
 import io.github.dsheirer.gui.control.AccessibilityUtil;
 import io.github.dsheirer.gui.control.MaxLengthUnaryOperator;
 import io.github.dsheirer.gui.playlist.channel.ViewChannelRequest;
+import io.github.dsheirer.gui.table.TableColumnWidthMonitor;
 import io.github.dsheirer.module.decode.DecoderFactory;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.module.decode.config.DecodeConfiguration;
@@ -380,12 +381,12 @@ public class SiteEditor extends GridPane
                     boolean hasControl = hasControl(siteFrequencies);
                     boolean hasAlternate = hasAlternate(siteFrequencies);
                     boolean p25Hybrid = decoder.isHybridMotorolaP25(system);
-                    boolean ltr = mRadioReferenceDecoder.isLTR(system);
+                    boolean repeaters = mRadioReferenceDecoder.isRepeaterSystem(system);
 
                     //Set visibility for control, control & alt, and p25 traffic in frequencies toggle group
                     //For Motorola Type II with P25 Voice channel hybrid systems, we customize the first toggle button
 
-                    if(ltr)
+                    if(repeaters)
                     {
                         getControlToggleButton().setDisable(true);
                         getControlToggleButton().setText(TOGGLE_BUTTON_CONTROL);
@@ -486,7 +487,7 @@ public class SiteEditor extends GridPane
             if(!isControl(siteFrequency) && siteFrequency.getFrequency() > 0.01)
             {
                 Channel channel = getChannelTemplate();
-                channel.setName("LCN " + siteFrequency.getLogicalChannelNumber());
+                channel.setName(RadioReferenceChannelFactory.getRepeaterName(siteFrequency));
                 DecoderType decoderType = mRadioReferenceDecoder.getDecoderType(mCurrentSystem);
                 channel.setDecodeConfiguration(getDecodeConfiguration(decoderType, mCurrentSite.getSite(),
                     mCurrentSystemInformation));
@@ -663,7 +664,7 @@ public class SiteEditor extends GridPane
                 for(SiteFrequency siteFrequency: siteFrequencies)
                 {
                     Channel channel = getChannelTemplate();
-                    channel.setName("LCN " + siteFrequency.getLogicalChannelNumber());
+                    channel.setName(RadioReferenceChannelFactory.getRepeaterName(siteFrequency));
                     DecoderType decoderType = mRadioReferenceDecoder.getDecoderType(mCurrentSystem);
                     channel.setDecodeConfiguration(getDecodeConfiguration(decoderType, mCurrentSite.getSite(),
                         mCurrentSystemInformation));
@@ -769,7 +770,7 @@ public class SiteEditor extends GridPane
                 for(SiteFrequency siteFrequency: siteFrequencies)
                 {
                     Channel channel = getChannelTemplate();
-                    channel.setName("LCN " + siteFrequency.getLogicalChannelNumber());
+                    channel.setName(RadioReferenceChannelFactory.getRepeaterName(siteFrequency));
                     DecoderType decoderType = mRadioReferenceDecoder.getDecoderType(mCurrentSystem);
                     channel.setDecodeConfiguration(getDecodeConfiguration(decoderType, mCurrentSite.getSite(),
                         mCurrentSystemInformation));
@@ -1197,6 +1198,7 @@ public class SiteEditor extends GridPane
             frequencyColumn.setCellValueFactory(new FrequencyCellValueFactory());
 
             mSiteFrequencyTableView.getColumns().addAll(mTypeColumn, lcnColumn, frequencyColumn);
+            TableColumnWidthMonitor.monitor(mSiteFrequencyTableView, "radioreference.site.frequency");
         }
 
         return mSiteFrequencyTableView;

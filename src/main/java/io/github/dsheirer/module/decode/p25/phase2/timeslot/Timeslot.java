@@ -31,6 +31,7 @@ import io.github.dsheirer.module.decode.p25.phase2.message.P25P2Message;
 public abstract class Timeslot extends P25P2Message
 {
     private static final FragmentedIntField DATA_UNIT_ID = FragmentedIntField.of(0,1,74,75,244,245,318,319);
+    private static final int[] DUID_DIBITS = {0, 37, 122, 159};
     private DataUnitID mDataUnitID;
 
     /**
@@ -73,7 +74,76 @@ public abstract class Timeslot extends P25P2Message
      */
     public static DataUnitID getDuid(CorrectedBinaryMessage message)
     {
-        return DataUnitID.fromEncodedValue(message.getInt(DATA_UNIT_ID));
+        return getDuid(message, null);
+    }
+
+    /**
+     * Lookup the Data Unit ID for this timeslot, using the soft symbols to choose between codewords that are equally
+     * close to a value with two bit errors.
+     * @param message containing a 320-bit timeslot frame with interleaved 8-bit duid value.
+     * @param softSymbols (radians) for each of the 160 dibits in the timeslot, or null
+     * @return data unit id, or UNKNOWN when the value can't be decoded.
+     */
+    public static DataUnitID getDuid(CorrectedBinaryMessage message, float[] softSymbols)
+    {
+        return DataUnitID.fromEncodedValue(message.getInt(DATA_UNIT_ID), getDuidBitReliabilities(softSymbols));
+    }
+
+    /**
+     * Indicates if the timeslot bit is one of the 8 DUID bits.
+     * @param index of the bit in the timeslot, 0-319
+     */
+    protected static boolean isDuidBit(int index)
+    {
+        for(int duidIndex: DATA_UNIT_ID.indices())
+        {
+            if(duidIndex == index)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Reliabilities of the 8 DUID bits, most significant first: the distance (radians) of each soft symbol from that
+     * bit's decision boundary.  The first bit of a dibit is set for a negative phase (boundary at 0 and +/- PI) and the
+     * second bit for a phase beyond +/- PI/2.
+     * @param softSymbols for the 160 dibits in the timeslot, or null
+     * @return reliabilities or null
+     */
+    private static float[] getDuidBitReliabilities(float[] softSymbols)
+    {
+        if(softSymbols == null || softSymbols.length < 160)
+        {
+            return null;
+        }
+
+        float[] reliabilities = new float[8];
+
+        for(int x = 0; x < 4; x++)
+        {
+            float symbol = softSymbols[DUID_DIBITS[x]];
+            reliabilities[x * 2] = getBitReliability(symbol, true);
+            reliabilities[x * 2 + 1] = getBitReliability(symbol, false);
+        }
+
+        return reliabilities;
+    }
+
+    /**
+     * Reliability of one bit of a dibit: the distance (radians) of the soft symbol from that bit's decision boundary.
+     * @param symbol phase (radians)
+     * @param firstBit true for the first bit of the dibit, or false for the second bit.
+     * @return reliability
+     */
+    protected static float getBitReliability(float symbol, boolean firstBit)
+    {
+        symbol -= (float)(2.0 * Math.PI) * Math.round(symbol / (float)(2.0 * Math.PI));
+        float magnitude = Math.abs(symbol);
+        return firstBit ? Math.min(magnitude, (float)Math.PI - magnitude) :
+                Math.abs(magnitude - (float)(Math.PI / 2.0));
     }
 
     public String toString()
