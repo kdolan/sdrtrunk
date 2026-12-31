@@ -244,7 +244,14 @@ public class WebServerTest
             assertEquals(503, admin.send("GET", "/api/v1/signals", null).status());
             mServer.setSignalLog(service);
             JsonNode page = admin.send("GET", "/api/v1/signals", null).json();
-            assertEquals(1, page.get("signals").size(), "a detection heard once isn't listed");
+            assertEquals(0, page.get("signals").size(), "signals that aren't identified are only counted");
+            assertEquals(2, page.get("unidentified").asInt());
+            store.addIdentity(id, new io.github.dsheirer.signallog.SignalIdentity("P25 Phase 1|NAC 827", "NAC 827",
+                "P25 Phase 1 C4FM", "Voice", null, 1.0, java.util.Map.of(), java.util.List.of(), now, now, 1), true);
+            page = admin.send("GET", "/api/v1/signals", null).json();
+            assertEquals(1, page.get("signals").size());
+            assertEquals("RELIABLE", page.get("signals").get(0).get("quality").asText());
+            assertEquals(24, page.get("signals").get(0).get("daily").size());
             assertFalse(page.get("referenceAvailable").asBoolean());
             assertEquals(154_130_000L, page.get("signals").get(0).get("frequency").asLong());
             assertEquals(2, admin.send("GET", "/api/v1/signals?all=true", null).json().get("signals").size());
@@ -258,7 +265,9 @@ public class WebServerTest
             assertEquals(200, named.status());
             assertEquals("Chester", named.json().get("label").asText());
             assertTrue(named.json().get("notes").isNull());
-            assertEquals(0, admin.send("GET", "/api/v1/signals", null).json().get("signals").size());
+            page = admin.send("GET", "/api/v1/signals", null).json();
+            assertEquals(0, page.get("signals").size());
+            assertEquals(1, page.get("hidden").asInt());
             assertEquals(400, admin.send("PUT", "/api/v1/signals/" + id, java.util.Map.of("label",
                 "x".repeat(201))).status());
 

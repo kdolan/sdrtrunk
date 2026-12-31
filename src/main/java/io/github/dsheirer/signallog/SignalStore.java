@@ -32,6 +32,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -613,6 +615,34 @@ public class SignalStore implements AutoCloseable
         }
 
         return hours;
+    }
+
+    /**
+     * Time on the air by hour of the day of every signal.
+     * @param since time in milliseconds since the epoch
+     * @param zone for the hours
+     * @return milliseconds for the 24 hours, by signal id
+     */
+    public synchronized Map<Long,long[]> getDailyActivity(long since, ZoneId zone) throws SQLException
+    {
+        Map<Long,long[]> activity = new HashMap<>();
+
+        try(PreparedStatement statement = connection().prepareStatement("SELECT signal_id, hour_start, active_ms " +
+            "FROM activity WHERE hour_start >= ? AND active_ms > 0"))
+        {
+            statement.setLong(1, since);
+
+            try(ResultSet rs = statement.executeQuery())
+            {
+                while(rs.next())
+                {
+                    activity.computeIfAbsent(rs.getLong(1), id -> new long[24])[Instant.ofEpochMilli(rs.getLong(2))
+                        .atZone(zone).getHour()] += rs.getLong(3);
+                }
+            }
+        }
+
+        return activity;
     }
 
     /**

@@ -42,6 +42,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import javafx.application.Platform;
@@ -494,6 +495,16 @@ public class SignalLogService
     {
         return isReferenceAvailable() ? SignalReference.compare(frequency, identity,
             mIndex.lookup(frequency, SignalLogSession.SAME_USER_TOLERANCE_HZ), mIndex::getSite) : null;
+    }
+
+    /**
+     * Assesses how reliable the signals are.
+     * @param signals all the signals of the log
+     * @return quality by the signal's id
+     */
+    public Map<Long,SignalQuality> assess(List<LoggedSignal> signals)
+    {
+        return SignalQuality.assess(signals, (signal, identity) -> compare(signal.frequency(), identity));
     }
 
     /**

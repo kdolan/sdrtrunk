@@ -25,6 +25,7 @@ import io.github.dsheirer.signallog.LoggedSignal;
 import io.github.dsheirer.signallog.SignalIdentity;
 import io.github.dsheirer.signallog.SignalLogConfiguration;
 import io.github.dsheirer.signallog.SignalLogService;
+import io.github.dsheirer.signallog.SignalQuality;
 import io.github.dsheirer.signallog.SignalReference;
 import io.github.dsheirer.web.account.AccountService;
 import io.github.dsheirer.web.auth.AccessManager;
@@ -38,7 +39,9 @@ import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.sql.SQLException;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -98,7 +101,7 @@ public class SignalsController
     @OpenApi(path = API_V1 + "/signals", methods = HttpMethod.GET, tags = "Signals",
         summary = "Signals that the signal log found, in frequency order",
         queryParams = @OpenApiParam(name = "all", type = Boolean.class,
-            description = "Include detections heard only once or twice, which may be noise, and hidden signals"),
+            description = "Include the signals that aren't identified, doubtful identifications, and hidden signals"),
         responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = SignalsView.class)))
     private void list(Context ctx)
     {
@@ -106,17 +109,39 @@ public class SignalsController
 
         try
         {
+            List<LoggedSignal> logged = signalLog().getStore().list();
+            Map<Long,SignalQuality> qualities = signalLog().assess(logged);
+            Map<Long,long[]> hours = signalLog().getStore().getDailyActivity(System.currentTimeMillis() - ACTIVITY_MILLIS,
+                ZoneId.systemDefault());
             List<SignalView> signals = new ArrayList<>();
+            int unidentified = 0;
+            int doubtful = 0;
+            int hidden = 0;
 
-            for(LoggedSignal signal: signalLog().getStore().list())
+            for(LoggedSignal signal: logged)
             {
-                if(all || signal.isConfirmed() && !signal.ignored())
+                SignalQuality quality = qualities.get(signal.id());
+
+                if(signal.ignored())
                 {
-                    signals.add(view(signal, null));
+                    hidden++;
+                }
+                else if(quality.level() == SignalQuality.Level.UNIDENTIFIED)
+                {
+                    unidentified++;
+                }
+                else if(quality.level() == SignalQuality.Level.DOUBTFUL)
+                {
+                    doubtful++;
+                }
+
+                if(all || quality.level() == SignalQuality.Level.RELIABLE && !signal.ignored())
+                {
+                    signals.add(view(signal, quality, hours.get(signal.id()), null));
                 }
             }
 
-            ctx.json(new SignalsView(signals, signalLog().isReferenceAvailable()));
+            ctx.json(new SignalsView(signals, signalLog().isReferenceAvailable(), unidentified, doubtful, hidden));
         }
         catch(SQLException e)
         {
@@ -142,12 +167,15 @@ public class SignalsController
         {
             LoggedSignal signal = signalLog().getStore().get(id);
 
+            //Read again with the others, which its quality depends on
             if(signal == null)
             {
                 throw ApiException.notFound("No signal " + id);
             }
 
-            return view(signal, signalLog().getStore().getActivity(id, System.currentTimeMillis() - ACTIVITY_MILLIS));
+            SignalQuality quality = signalLog().assess(signalLog().getStore().list()).get(id);
+            return view(signal, quality, null, signalLog().getStore().getActivity(id,
+                System.currentTimeMillis() - ACTIVITY_MILLIS));
         }
         catch(SQLException e)
         {
@@ -246,7 +274,12 @@ public class SignalsController
         getSettings(ctx);
     }
 
-    private SignalView view(LoggedSignal signal, Map<Long,Long> activity)
+    /**
+     * @param quality of the signal, or null when it was removed meanwhile
+     * @param daily activity by hour of the day, or null
+     * @param activity by hour, or null
+     */
+    private SignalView view(LoggedSignal signal, SignalQuality quality, long[] daily, Map<Long,Long> activity)
     {
         List<SignalUserView> users = new ArrayList<>();
 
@@ -254,10 +287,14 @@ public class SignalsController
         {
             users.add(new SignalUserView(identity.protocol(), identity.code(), identity.channelType(),
                 identity.vendors(), identity.confidence(), identity.details(), identity.signaling(),
-                identity.firstSeen(), identity.lastSeen(), identity.times(),
+                identity.firstSeen(), identity.lastSeen(), identity.times(), SignalQuality.isDoubtful(identity, signal),
                 SignalListingView.of(signalLog().compare(signal.frequency(), identity))));
         }
 
+        //The user that the signal is known by comes first: one that agrees with a listing, or else that was heard most
+        users.sort(Comparator.comparing(SignalUserView::doubtful)
+            .thenComparing(user -> user.listing() == null || !"MATCH".equals(user.listing().status()))
+            .thenComparing(Comparator.comparingInt(SignalUserView::times).reversed()));
         //A signal that isn't identified can still be listed
         SignalListingView listing = users.isEmpty() ?
             SignalListingView.of(signalLog().compare(signal.frequency(), null)) : null;
@@ -267,7 +304,9 @@ public class SignalsController
         return new SignalView(signal.id(), frequency, signal.frequency(), Math.round(signal.bandwidth()),
             signal.firstSeen(), signal.lastSeen(), signal.observations(), signal.activeMillis(),
             signal.observedMillis(), signal.peakSnrDb(), signal.sessions(), signal.isConfirmed(), signal.label(),
-            signal.notes(), signal.ignored(), users, listing, signalLog().getMonitoredChannels(frequency), hours);
+            signal.notes(), signal.ignored(), users, listing, signalLog().getMonitoredChannels(frequency),
+            quality != null ? quality.level().name() : SignalQuality.Level.UNIDENTIFIED.name(),
+            quality != null ? quality.reason() : null, quality != null ? quality.related() : null, daily, hours);
     }
 
     /**
@@ -294,8 +333,12 @@ public class SignalsController
     /**
      * @param signals in frequency order
      * @param referenceAvailable false when the radio reference listings can't be looked up, so nothing shows as listed
+     * @param unidentified count of signals that aren't identified
+     * @param doubtful count of signals whose identification is probably wrong
+     * @param hidden count of signals that the user hid
      */
-    public record SignalsView(List<SignalView> signals, boolean referenceAvailable) {}
+    public record SignalsView(List<SignalView> signals, boolean referenceAvailable, int unidentified, int doubtful,
+                              int hidden) {}
 
     /**
      * @param frequency of the signal's channel in Hertz
@@ -303,26 +346,32 @@ public class SignalsController
      * @param activeMs time on the air while the signal log listened
      * @param observedMs time that the signal log listened to the frequency, since it first heard the signal
      * @param confirmed false for a detection heard only once or twice, which may be noise
-     * @param users of the frequency that were identified, most recent first
+     * @param users of the frequency that were identified, the one that it's known by first
      * @param listing in radio reference of a signal that wasn't identified, or null
      * @param channels auto-start channels of the playlist on the frequency
+     * @param quality RELIABLE, DOUBTFUL (identified, but probably wrongly) or UNIDENTIFIED
+     * @param doubt why it isn't reliable, or null
+     * @param relatedFrequency in Hertz of the stronger signal that this one may come from, or null
+     * @param daily milliseconds on the air by hour of the day in the last 30 days, only in the list
      * @param activity by hour, only for a single signal
      */
     public record SignalView(long id, long frequency, long measuredFrequency, long bandwidth, long firstSeen,
                              long lastSeen, long observations, long activeMs, long observedMs, Double peakSnrDb,
                              int sessions, boolean confirmed, String label, String notes, boolean ignored,
                              List<SignalUserView> users, SignalListingView listing, List<String> channels,
+                             String quality, String doubt, Long relatedFrequency, long[] daily,
                              List<SignalHourView> activity) {}
 
     /**
      * One user of a frequency
      * @param code that sets the user apart, e.g. a NAC or tone
      * @param times that the user was identified
+     * @param doubtful true when the identification is probably wrong
      * @param listing in radio reference that agrees best, or null when the listings can't be looked up
      */
     public record SignalUserView(String protocol, String code, String channelType, String vendors, double confidence,
                                  Map<String,String> details, List<String> signaling, long firstSeen, long lastSeen,
-                                 int times, SignalListingView listing) {}
+                                 int times, boolean doubtful, SignalListingView listing) {}
 
     /**
      * Comparison with radio reference
