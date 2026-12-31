@@ -12,7 +12,7 @@ const EVENT_LOGS = [['CALL_EVENT', 'Call events'], ['DECODED_MESSAGE', 'Decoded 
   ['TRAFFIC_CALL_EVENT', 'Traffic channel call events'],
   ['TRAFFIC_DECODED_MESSAGE', 'Traffic channel decoded messages'],
   ['BINARY_MESSAGE', 'Binary messages']];
-const RECORDERS = [['BASEBAND', 'Baseband I/Q'], ['DEMODULATED_BIT_STREAM', 'Demodulated bitstream (.bits)'],
+const RECORDERS = [['AUDIO', 'Calls'], ['BASEBAND', 'Baseband I/Q'], ['DEMODULATED_BIT_STREAM', 'Demodulated bitstream (.bits)'],
   ['MBE_CALL_SEQUENCE', 'MBE audio codec frames (.mbe)'], ['TRAFFIC_BASEBAND', 'Traffic channel baseband I/Q'],
   ['TRAFFIC_DEMODULATED_BIT_STREAM', 'Traffic channel demodulated bitstream'],
   ['TRAFFIC_MBE_CALL_SEQUENCE', 'Traffic channel MBE audio codec frames']];
@@ -491,7 +491,7 @@ export function mount(container, toast, me) {
         el('h3', {text: 'Event logs'}),
         checkList(offered(EVENT_LOGS, options.logs, logs), logs),
         el('h3', {text: 'Recordings'}),
-        checkList(offered(RECORDERS, options.recorders, recorders), recorders));
+        checkList(offered(RECORDERS, ['AUDIO', ...options.recorders], recorders), recorders));
     }
     renderDecoder();
 

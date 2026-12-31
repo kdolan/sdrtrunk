@@ -252,6 +252,10 @@ public class WebServerTest
             assertEquals(1, page.get("signals").size());
             assertEquals("RELIABLE", page.get("signals").get(0).get("quality").asText());
             assertEquals(24, page.get("signals").get(0).get("daily").size());
+            JsonNode draft = admin.send("GET", "/api/v1/signals/" + id + "/channels", null).json().get(0);
+            assertEquals(154_130_000L, draft.get("config").get("source").get("frequency").asLong());
+            assertEquals("AUDIO", draft.get("config").get("record").get("recorder").get(0).asText());
+            assertEquals("decodeConfigP25Phase1", draft.get("config").get("decode").get("type").asText());
             assertFalse(page.get("referenceAvailable").asBoolean());
             assertEquals(154_130_000L, page.get("signals").get(0).get("frequency").asLong());
             assertEquals(2, admin.send("GET", "/api/v1/signals?all=true", null).json().get("signals").size());

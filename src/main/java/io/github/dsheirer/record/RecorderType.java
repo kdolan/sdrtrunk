@@ -29,10 +29,9 @@ import java.util.EnumSet;
 public enum RecorderType
 {
     /**
-     * Audio - 8kHz PCM -- **DO NOT USE - DEPRECATED - AUDIO RECORDING IS NOW MANAGED BY ALIASES AND/OR DECODE CONFIG
-     * for AM/NBFM
+     * Calls: records the audio of every call of the channel, whether or not an alias says so
      */
-	AUDIO( "Audio (.wav)"),
+	AUDIO( "Calls"),
 
     /**
      * Baseband, 16-bit complex inphase/quadrature samples at the channel sample rate. File format (.wav or .iq)

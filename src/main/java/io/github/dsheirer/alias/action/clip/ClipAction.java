@@ -42,6 +42,8 @@ public class ClipAction extends RecurringAction
 
     @JsonIgnore
     private Clip mClip;
+    @JsonIgnore
+    private String mMissingFile;
 
     public ClipAction()
     {
@@ -69,6 +71,21 @@ public class ClipAction extends RecurringAction
     @Override
     public void performAction(Alias alias, IMessage message)
     {
+        //A file that was moved or deleted isn't an error of each call.  It plays again when it's back.
+        if(mFilePath != null && !new File(mFilePath).isFile())
+        {
+            if(!mFilePath.equals(mMissingFile))
+            {
+                mMissingFile = mFilePath;
+                mLog.info("Alias [" + (alias != null ? alias.getName() : "") + "] has an alert sound that doesn't exist, " +
+                    "so it's skipped: " + mFilePath);
+            }
+
+            return;
+        }
+
+        mMissingFile = null;
+
         try
         {
             play();

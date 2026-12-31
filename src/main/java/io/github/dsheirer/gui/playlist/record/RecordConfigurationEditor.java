@@ -59,11 +59,15 @@ public class RecordConfigurationEditor extends Editor<RecordConfiguration>
 
     public RecordConfigurationEditor(Collection<RecorderType> types)
     {
+        //Every decoder with audio can record its calls
+        addControl(RecorderType.AUDIO);
+
         for(RecorderType type: types)
         {
-            RecorderControl control = new RecorderControl(type);
-            mControls.add(control);
-            getChildren().add(control);
+            if(type != RecorderType.AUDIO)
+            {
+                addControl(type);
+            }
         }
 
         // Activity-triggered recording section
@@ -101,6 +105,13 @@ public class RecordConfigurationEditor extends Editor<RecordConfiguration>
         getChildren().add(thresholdBox);
 
         updateThresholdVisibility(false);
+    }
+
+    private void addControl(RecorderType type)
+    {
+        RecorderControl control = new RecorderControl(type);
+        mControls.add(control);
+        getChildren().add(control);
     }
 
     private void updateThresholdVisibility(boolean visible)

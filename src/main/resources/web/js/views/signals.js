@@ -4,7 +4,7 @@ import {api} from '../api.js';
 import {bandMap} from '../band-map.js';
 import {el, prefs} from '../format.js';
 import {DAY_MS, HOUR_MS, activityChart, ago, amount, badge, codeName, csv, dayStrip, duty, listedAs, listingOf,
-  mainUser, megahertz, name, percent, place, plural, protocolName, status, strengthBar, subtitle, type}
+  mainUser, megahertz, name, percent, place, plural, protocolName, status, statusOf, strengthBar, subtitle, type}
   from '../signal-format.js';
 
 const REFRESH_MS = 60000;
@@ -340,7 +340,7 @@ export function mount(container, toast, me) {
       el('div', {}, el('div', {class: 'panel-frequency'}, megahertz(signal.frequency), el('span', {text: ' MHz'})),
         el('h3', {text: name(signal)}), certain ? el('p', {class: 'note', text: subtitle(signal)}) : null),
       certain ? null : doubtBlock(signal),
-      ...(signal.users.length ? (reliable.length ? reliable : doubtful).map(userBlock) :
+      ...(signal.users.length ? (reliable.length ? reliable : doubtful).map((user) => userBlock(user, signal)) :
         [listingBlock(signal.listing)]),
       reliable.length && doubtful.length ? el('p', {class: 'note', text: 'Also taken for ' +
         doubtful.map(protocolName).join(' and ') + ', probably by mistake.'}) : null,
@@ -371,13 +371,94 @@ export function mount(container, toast, me) {
       [el('dt', {text: label}), el('dd', {text: value})]));
   }
 
-  function userBlock(user) {
+  function userBlock(user, signal) {
     return el('div', {class: 'signal-user'},
       el('h4', {text: [protocolName(user), codeName(user.code)].filter(Boolean).join(' · ')}), listingBlock(user.listing),
       el('details', {}, el('summary', {text: 'Technical details'}), definitions([['Protocol', user.protocol],
         ['Type', user.channelType], ['Vendor', user.vendors], ['Signaling', user.signaling.join(', ')],
         ...Object.entries(user.details), ['Identified', plural(user.times, 'time') + ', last ' +
-          new Date(user.lastSeen).toLocaleString()]])));
+          new Date(user.lastSeen).toLocaleString()]])),
+      canEdit ? el('button', {type: 'button', class: 'secondary small', text: 'Create a channel…',
+        onclick: () => openChannelForm(signal, user)}) : null);
+  }
+
+  // ---- New channel ----
+  async function openChannelForm(signal, user) {
+    try {
+      const [drafts, aliasLists] = await Promise.all([api('GET', '/signals/' + signal.id + '/channels'),
+        api('GET', '/alias-lists')]);
+      const draft = drafts.find((item) => item.protocol === user.protocol && item.code === user.code);
+      if (!draft) {
+        toast('sdrtrunk has no decoder for ' + protocolName(user), true);
+        return;
+      }
+      showPanel(el('div', {class: 'panel-bar'}, el('button', {type: 'button', class: 'secondary small', text: 'Back',
+        onclick: () => open(signal.id)}), el('span', {class: 'spacer'}), closeButton()),
+      el('h3', {text: 'New channel'}), channelForm(signal, user, draft, aliasLists.items.map((list) => list.name)));
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  function channelForm(signal, user, draft, aliasLists) {
+    const check = (key, text, checked) => el('label', {class: 'check'}, el('input', {type: 'checkbox', name: key,
+      checked}), ' ' + text);
+    const listing = user.listing;
+    const suggested = signal.label || (statusOf(listing) === 'MATCH' ? listedAs(listing) :
+      [place(listing)?.[0], megahertz(draft.config.source.frequency), protocolName(user)].filter(Boolean).join(' '));
+    const form = el('form', {class: 'stack'},
+      el('p', {class: 'note', text: 'Decodes ' + [protocolName(user), codeName(user.code)].filter(Boolean).join(', ') +
+        '.  ' + (signal.channels.length ? signal.channels.join(' and ') + ' is already on this frequency, and keeps ' +
+        'running next to it.' : '')}),
+      el('label', {}, 'Name', el('input', {name: 'name', required: true, maxlength: 200, value: suggested})),
+      el('label', {}, 'Frequency in MHz', el('input', {name: 'frequency', required: true, inputmode: 'decimal',
+        pattern: '[0-9]+(\\.[0-9]+)?', value: (draft.config.source.frequency / 1e6).toFixed(5)})),
+      el('label', {}, 'System', el('input', {name: 'system', value: draft.config.system || ''})),
+      el('label', {}, 'Site', el('input', {name: 'site', value: place(listing)?.[0] || ''})),
+      el('label', {}, 'Alias list', el('select', {name: 'aliasList'}, el('option', {value: '', text: 'None'}),
+        ...aliasLists.map((value) => el('option', {value, text: value})))),
+      draft.filter ? check('filter', 'Only hear signals with ' + codeName(draft.filter).replace(/^Tone/, 'tone'), true) :
+        null,
+      check('record', 'Record its calls', true),
+      check('autoStart', 'Start it whenever sdrtrunk starts', true),
+      check('start', 'Start it now', true),
+      el('button', {type: 'submit', text: 'Create channel'}));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const text = (key) => String(data.get(key)).trim();
+      const config = structuredClone(draft.config);
+      Object.assign(config, {id: null, name: text('name'), system: text('system') || null, site: text('site') || null,
+        aliasList: text('aliasList') || null, autoStart: data.has('autoStart'), autoAddTalkerAliases: false});
+      config.source.frequency = Math.round(Number(text('frequency')) * 1e6);
+      if (!data.has('filter') && draft.filter) {
+        config.decode.squelchDecoder = [];
+      }
+      if (!data.has('record')) {
+        config.record.recorder = [];
+      }
+      const button = form.querySelector('button[type=submit]');
+      button.disabled = true;
+      let created;
+      try {
+        created = await api('POST', '/channels', config);
+      } catch (e) {
+        toast(e.message, true);
+        button.disabled = false;
+        return;
+      }
+      try {
+        if (data.has('start')) {
+          await api('POST', '/channels/' + created.id + '/start');
+        }
+        toast(created.name + (data.has('start') ? ' is running' : ' is in your playlist'));
+      } catch (e) {
+        toast(created.name + ' is in your playlist, but it didn’t start: ' + e.message, true);
+      }
+      await load();
+      open(signal.id);
+    });
+    return form;
   }
 
   function listingBlock(listing) {

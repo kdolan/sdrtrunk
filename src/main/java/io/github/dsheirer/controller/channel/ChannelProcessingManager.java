@@ -20,6 +20,7 @@ package io.github.dsheirer.controller.channel;
 
 import com.google.common.eventbus.Subscribe;
 import io.github.dsheirer.alias.AliasModel;
+import io.github.dsheirer.audio.AbstractAudioModule;
 import io.github.dsheirer.audio.AudioSegment;
 import io.github.dsheirer.channel.metadata.ChannelAndMetadata;
 import io.github.dsheirer.channel.metadata.ChannelMetadata;
@@ -45,6 +46,7 @@ import io.github.dsheirer.module.decode.p25.hvd.DecodeConfigP25HVD;
 import io.github.dsheirer.module.log.EventLogManager;
 import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.record.RecorderFactory;
+import io.github.dsheirer.record.RecorderType;
 import io.github.dsheirer.sample.Broadcaster;
 import io.github.dsheirer.sample.Listener;
 import io.github.dsheirer.source.Source;
@@ -827,6 +829,18 @@ public class ChannelProcessingManager implements Listener<ChannelEvent>
 
         //Add recorders
         processingChain.addModules(RecorderFactory.getRecorders(mSettings, channel));
+
+        //Records every call of the channel, without aliases that say so
+        if(channel.getRecordConfiguration().contains(RecorderType.AUDIO))
+        {
+            for(Module module: processingChain.getModules())
+            {
+                if(module instanceof AbstractAudioModule audioModule)
+                {
+                    audioModule.setRecordAudio(true);
+                }
+            }
+        }
 
         //Set the samples source
         processingChain.setSource(source);

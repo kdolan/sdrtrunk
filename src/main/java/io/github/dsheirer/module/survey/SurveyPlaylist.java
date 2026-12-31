@@ -96,6 +96,14 @@ public final class SurveyPlaylist
     }
 
     /**
+     * Indicates if there's a decoder for the entry's protocol
+     */
+    public static boolean hasDecoder(SurveyEntry entry)
+    {
+        return SurveyVoice.getDecodeConfiguration(entry) != null;
+    }
+
+    /**
      * Indicates if the entry is a channel of a trunked system that its control channel follows: a traffic, data or
      * enhanced data revert channel
      */

@@ -22,6 +22,7 @@ package io.github.dsheirer.web.api;
 import io.github.dsheirer.module.survey.SurveyReference;
 import io.github.dsheirer.service.radioreference.FrequencyCandidate;
 import io.github.dsheirer.signallog.LoggedSignal;
+import io.github.dsheirer.signallog.SignalChannel;
 import io.github.dsheirer.signallog.SignalIdentity;
 import io.github.dsheirer.signallog.SignalLogConfiguration;
 import io.github.dsheirer.signallog.SignalLogService;
@@ -30,6 +31,7 @@ import io.github.dsheirer.signallog.SignalReference;
 import io.github.dsheirer.web.account.AccountService;
 import io.github.dsheirer.web.auth.AccessManager;
 import io.github.dsheirer.web.auth.Permission;
+import io.github.dsheirer.web.playlist.PlaylistConfig;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 import io.javalin.openapi.HttpMethod;
@@ -79,6 +81,7 @@ public class SignalsController
         routes.put(API_V1 + "/signals/settings", this::setSettings, Permission.CONFIG_WRITE);
         routes.get(API_V1 + "/signals/{id}", this::get, Permission.EVENTS_READ);
         routes.put(API_V1 + "/signals/{id}", this::annotate, Permission.PLAYLIST_WRITE);
+        routes.get(API_V1 + "/signals/{id}/channels", this::getChannels, Permission.PLAYLIST_WRITE);
     }
 
     private SignalLogService signalLog()
@@ -211,6 +214,47 @@ public class SignalsController
         }
 
         ctx.json(find(id));
+    }
+
+    @OpenApi(path = API_V1 + "/signals/{id}/channels", methods = HttpMethod.GET, tags = "Signals",
+        summary = "Channels that decode the signal's users, to create with POST /channels",
+        pathParams = @OpenApiParam(name = "id", type = Long.class, required = true),
+        responses = {
+            @OpenApiResponse(status = "200", content = @OpenApiContent(from = SignalChannelView[].class)),
+            @OpenApiResponse(status = "404")
+        })
+    private void getChannels(Context ctx)
+    {
+        long id = ApiSupport.getIdParam(ctx, "id");
+
+        try
+        {
+            LoggedSignal signal = signalLog().getStore().get(id);
+
+            if(signal == null)
+            {
+                throw ApiException.notFound("No signal " + id);
+            }
+
+            List<SignalChannelView> channels = new ArrayList<>();
+
+            for(SignalIdentity identity: signal.identities())
+            {
+                SignalChannel channel = SignalChannel.create(signal, identity, getChannelFrequency(signal));
+
+                if(channel != null)
+                {
+                    channels.add(new SignalChannelView(identity.protocol(), identity.code(), channel.filter(),
+                        PlaylistConfig.ChannelConfig.of(channel.channel())));
+                }
+            }
+
+            ctx.json(channels);
+        }
+        catch(SQLException e)
+        {
+            throw databaseError(e);
+        }
     }
 
     private static String text(String field, String value, int maximum)
@@ -405,6 +449,13 @@ public class SignalsController
     }
 
     public record SignalHourView(long start, long activeMs) {}
+
+    /**
+     * Channel for a user of a signal's frequency
+     * @param filter that the channel has so that it only decodes this user, or null
+     * @param config of the channel, which isn't in the playlist yet
+     */
+    public record SignalChannelView(String protocol, String code, String filter, PlaylistConfig.ChannelConfig config) {}
 
     public record SignalAnnotationRequest(String label, String notes, boolean ignored) {}
 
