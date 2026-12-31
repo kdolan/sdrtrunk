@@ -180,6 +180,11 @@ public class SurveyEngine
     static final double MAXIMUM_DECODE_WIDTH_HZ = 40_000;
     private static final int MINIMUM_SIGHTINGS = 2;
     /**
+     * Weaker, the signal that the auto gain chose the gain by may have gone off the air meanwhile, and the gain can be far
+     * too low
+     */
+    static final double MINIMUM_GAIN_RATIO_DB = 20.0;
+    /**
      * Most signals of a live tuner captured at once, and captures started at each look: starting many at once takes a
      * burst of processing
      */
@@ -735,6 +740,9 @@ public class SurveyEngine
         }
         finally
         {
+            //Stopping the survey interrupts its thread, which would keep the last captures from being written
+            Thread.interrupted();
+
             try
             {
                 stopAnalyses();
@@ -815,7 +823,8 @@ public class SurveyEngine
      * meanwhile.
      * @return false when the survey ended
      */
-    private boolean suspend(TunerController controller, String reason, long end) throws InterruptedException
+    private boolean suspend(TunerController controller, String reason, long end) throws SurveyException,
+        InterruptedException
     {
         controller.removeBufferListener(mBufferListener);
         long now = System.currentTimeMillis();
@@ -847,13 +856,14 @@ public class SurveyEngine
      * Waits until a time, and then until the load has been low for a while
      * @return false when the survey ended
      */
-    private boolean awaitCalm(long until, long end) throws InterruptedException
+    private boolean awaitCalm(long until, long end) throws SurveyException, InterruptedException
     {
         long busy = System.currentTimeMillis();
 
         while(!mStopped && !isExpired(end))
         {
             long now = System.currentTimeMillis();
+            checkTuner();
 
             if(mGuard.getLevel() != SurveyResourceGuard.Level.OPEN)
             {
@@ -876,10 +886,23 @@ public class SurveyEngine
     }
 
     /**
+     * Ends the survey when its tuner was removed or failed.  Its owner can start another when the tuner is back.
+     */
+    private void checkTuner() throws SurveyException
+    {
+        if(!mRecording && !mTuner.isRunning())
+        {
+            throw new SurveyException("The tuner was disconnected");
+        }
+    }
+
+    /**
      * Stops the survey's work when the computer is overloaded.  A recording replayed as fast as possible only waits.
      */
-    private void checkResources() throws OverloadException, InterruptedException
+    private void checkResources() throws SurveyException, OverloadException, InterruptedException
     {
+        checkTuner();
+
         if(!mGuard.isStopping())
         {
             return;
@@ -1155,7 +1178,7 @@ public class SurveyEngine
                 mGainOptimizer = null;
                 mLog.info("Survey auto gain " + describe(window) + " - " + result.message());
 
-                if(result.status() == GainOptimizer.Status.OPTIMIZED)
+                if(result.status() == GainOptimizer.Status.OPTIMIZED && result.ratio() >= MINIMUM_GAIN_RATIO_DB)
                 {
                     lowest = lowest < 0 ? result.step() : Math.min(lowest, result.step());
                 }
@@ -2318,7 +2341,10 @@ public class SurveyEngine
                 {
                     SurveyBuffer.Samples samples = mBuffer.get(chunk.file());
                     return samples != null ? SurveyChunkAnalysis.analyze(samples, frequency, searchBandwidth,
-                        chunk.start(), wideband, cancelled, previous) : null;
+                        chunk.start(), wideband, () -> {
+                            mGuard.throttle(cancelled);
+                            return cancelled.getAsBoolean();
+                        }, previous) : null;
                 }
                 finally
                 {

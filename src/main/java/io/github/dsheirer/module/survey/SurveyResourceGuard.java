@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
  *
  * Measures the whole computer's load once a second:
  * - below the hold level, the survey runs, with one decoding worker, or more while the computer is mostly idle
- * - at the hold level, the survey starts nothing new
+ * - at the hold level, the survey starts nothing new, and a little higher, what runs waits
  * - at the stop level, when memory is low, or when a tuner that the survey doesn't use drops samples, the survey must
  *   stop at once and give up what it holds in memory
  */
@@ -48,6 +48,10 @@ class SurveyResourceGuard implements AutoCloseable
      * Load of the whole computer, averaged over a few seconds, at which the survey stops
      */
     static final double STOP_CPU = 0.60;
+    /**
+     * Load at which the running analyses wait
+     */
+    static final double THROTTLE_CPU = 0.50;
     /**
      * Load below which more than one decoding worker may run
      */
@@ -100,6 +104,7 @@ class SurveyResourceGuard implements AutoCloseable
     private volatile boolean mStopping;
     private volatile String mStopReason = "";
     private volatile double mCpu;
+    private volatile boolean mThrottled;
     private volatile String mReason = "";
     private Thread mThread;
     private long mLastDropCheck = System.nanoTime();
@@ -260,6 +265,7 @@ class SurveyResourceGuard implements AutoCloseable
         }
 
         mCpu = Math.max(cpu, average);
+        mThrottled = cpu >= THROTTLE_CPU;
         mReason = reason;
         mLevel = level;
 
@@ -328,6 +334,35 @@ class SurveyResourceGuard implements AutoCloseable
         }
 
         return false;
+    }
+
+    /**
+     * Called by the running analyses again and again: waits while the computer is busy, so that a burst of other work
+     * doesn't add up to a load that stops the survey.
+     * @param cancelled tells when to give up
+     */
+    void throttle(BooleanSupplier cancelled)
+    {
+        if(!mThrottled)
+        {
+            return;
+        }
+
+        synchronized(this)
+        {
+            while(mThrottled && !cancelled.getAsBoolean())
+            {
+                try
+                {
+                    wait(200);
+                }
+                catch(InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
     }
 
     synchronized void leave()

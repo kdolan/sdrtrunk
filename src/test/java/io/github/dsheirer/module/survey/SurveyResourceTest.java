@@ -300,6 +300,42 @@ class SurveyResourceTest
         assertTrue(model.getResults().getStateMessage().contains("Something else"), model.getResults().getStateMessage());
     }
 
+    /**
+     * Test: a tuner that disconnects ends its survey, so that another can start when the tuner is back
+     */
+    @Test
+    void disconnectedTunerEndsTheSurvey() throws Exception
+    {
+        RetuningTuner tuner = tuner();
+        SurveyModel model = model(false);
+        SurveyEngine engine = new SurveyEngine(tuner, model);
+        engine.setGuard(new SurveyResourceGuard(() -> IDLE, 1), 3_000, 500);
+        tuner.start();
+        engine.start();
+        await("captured", () -> tuner.getChannelSourceManager().getTunerChannelCount() > 0);
+        tuner.stop();
+        await("ended", () -> !engine.isRunning());
+        assertEquals(SurveyResults.State.ERROR, model.getResults().getState());
+        assertTrue(model.getResults().getStateMessage().contains("disconnected"), model.getResults().getStateMessage());
+    }
+
+    @Test
+    void runningAnalysesWaitWhileTheComputerIsBusy() throws Exception
+    {
+        SurveyResourceGuard guard = guard(IDLE, IDLE, IDLE);
+        guard.throttle(() -> false);
+        guard.update(cpu(0.55));
+        Thread worker = new Thread(() -> guard.throttle(() -> false));
+        worker.start();
+        worker.join(500);
+        assertTrue(worker.isAlive(), "Waits");
+        guard.update(cpu(0.2));
+        worker.join(5_000);
+        assertFalse(worker.isAlive(), "Goes on");
+        guard.update(cpu(0.55));
+        guard.throttle(() -> true);
+    }
+
     @Test
     void keptSignalsAreWrittenToDisk() throws Exception
     {

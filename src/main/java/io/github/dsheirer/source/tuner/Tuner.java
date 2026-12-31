@@ -138,6 +138,15 @@ public abstract class Tuner implements ISourceEventProcessor, ITunerErrorListene
     }
 
     /**
+     * Indicates if the tuner is started.  A tuner that was removed or failed is stopped for good: when its device comes
+     * back, it's another tuner.
+     */
+    public boolean isRunning()
+    {
+        return mRunning.get();
+    }
+
+    /**
      * Sets an unrecoverable error state for this tuner and propagates the error to an external listener
      * @param errorMessage to set
      */
